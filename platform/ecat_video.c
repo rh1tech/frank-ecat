@@ -47,16 +47,59 @@ static volatile bool blank = true, menus;
 static volatile uint32_t vsyncs;
 static uint8_t colours[256][3];
 static volatile bool colours_dirty;
-#if ECAT_VIDEO_PIO
 static volatile int colours_n;
-#endif
 #if !ECAT_VIDEO_PIO
 static int crt_mode, crt_strength = 5;
 static uint8_t crt_dim;
 #endif
-#if FRANK_VIDEO_GRILLE
-static uint16_t grille[4][256];     /* a palette for each output column mod 4 */
+#if ECAT_GRILLE
+/* The aperture grille: a line is built here at its output's width, a word at a
+ * time, each dot's colour with its column mod 4 in the top two bits, and goes
+ * out through a palette of four parts. (The SDK's own grille, a table a column,
+ * takes longer than the 25 us of a 1024x768 line.) For 64 colours at most;
+ * with more there are only the scanlines. */
+static uint16_t __scratch_y("grille") grille[256];      /* (HSTX leaves that bank empty, */
+static uint8_t __scratch_y("grille") grille_line[OUT_W + 16] __attribute__((aligned(4)));  /* the heap is full) */
 static volatile bool grille_on;
+
+typedef uint32_t u32u __attribute__((aligned(1), may_alias));
+
+/* w dots of s, scaled across by x: the dots written */
+static int __not_in_flash_func(grille_row)(const uint8_t *s, int w, int x)
+{
+    const uint32_t cols = 0xC0804000u;
+    uint32_t *d = (uint32_t *)grille_line;
+    const uint8_t *const end = s + w;
+    switch (x) {
+    case 1:
+        for (; s < end; s += 4) *d++ = *(const u32u *)s | cols;
+        return w;
+    case 2:
+        for (; s < end; s += 2) {
+            const uint32_t t = s[0] | (uint32_t)s[1] << 16;
+            *d++ = t | t << 8 | cols;
+        }
+        return w * 2;
+    case 3:
+        for (; s < end; s += 4, d += 3) {
+            const uint32_t a = s[0], b = s[1], c = s[2], e = s[3];
+            d[0] = a | a << 8 | a << 16 | b << 24 | cols;
+            d[1] = b | b << 8 | c << 16 | c << 24 | cols;
+            d[2] = c | e << 8 | e << 16 | e << 24 | cols;
+        }
+        return w * 3;
+    case 4:
+        for (; s < end; s++) *d++ = s[0] * 0x01010101u | cols;
+        return w * 4;
+    default:            /* FRANK_XSCALE_3_2: two of one dot, one of the next */
+        for (; s < end; s += 8, d += 3) {
+            d[0] = s[0] | (uint32_t)s[0] << 8 | (uint32_t)s[1] << 16 | (uint32_t)s[2] << 24 | cols;
+            d[1] = s[2] | (uint32_t)s[3] << 8 | (uint32_t)s[4] << 16 | (uint32_t)s[4] << 24 | cols;
+            d[2] = s[5] | (uint32_t)s[6] << 8 | (uint32_t)s[6] << 16 | (uint32_t)s[7] << 24 | cols;
+        }
+        return w * 3 / 2;
+    }
+}
 #endif
 
 #if SQUEEZE
@@ -162,9 +205,17 @@ static const uint8_t *__not_in_flash_func(row_fn)(uint32_t row)
         }
         break;
     }
-    default:
-        for (; a + 8 <= end; a += 8, b += 8, d += 5)
-            d[0] = MIX(0, 1), d[1] = MIX(2, 2), d[2] = MIX(3, 4), d[3] = MIX(5, 5), d[4] = MIX(6, 7);
+    default: {          /* a0|b1, a2|b2, a3|b4, a5|b5, a6|b7: two words at a time, as above */
+        const uint32_t mm = mixes ? 0xFFFFFFFFu : 0;
+        for (; a + 8 <= end; a += 8, b += 8, d += 5) {
+            const uint32_t a0 = ((const u32u *)a)[0], a1 = ((const u32u *)a)[1];
+            const uint32_t b0 = ((const u32u *)b)[0], b1 = ((const u32u *)b)[1];
+            const uint32_t wa = (a0 & 0xFF) | (a0 >> 8 & 0x00FFFF00u) | (a1 & 0xFF00) << 16;
+            const uint32_t wb = (b0 >> 8 & 0xFFFF) | b1 << 16;
+            *(u32u *)d = wa << sh | (wb & mm);
+            d[4] = (uint8_t)((a1 >> 16 & 0xFF) << sh | (b1 >> 24 & mm));
+        }
+    }
     }
 #undef MIX
     return out_line;
@@ -210,11 +261,18 @@ static void __not_in_flash_func(line)(uint32_t row, uint32_t sub, frank_line_t *
     }
     ln->xscale = (uint8_t)pic_xs;
     if (sub == (uint32_t)pic_ys - 1) ln->flags = crt_dim;
-#if FRANK_VIDEO_GRILLE
-    if (grille_on) {
-        ln->pal = grille[0];
-        ln->pal_odd = grille[1];
-        ln->flags |= FRANK_LINE_GRILLE4;
+#if ECAT_GRILLE
+    if (grille_on && colours_n <= 64) {
+        static const uint8_t *built;
+        static int built_w;
+        if (sub == 0 || built != s) {
+            built_w = grille_row(s, pic_w, pic_xs);
+            built = s;
+        }
+        ln->px = grille_line;
+        ln->w = (uint16_t)built_w;
+        ln->xscale = 1;
+        ln->pal = grille;
     }
 #endif
 }
@@ -335,9 +393,7 @@ void ecat_video_set_colour(int i, uint32_t rgb)
     colours[i][0] = (uint8_t)(rgb >> 16);
     colours[i][1] = (uint8_t)(rgb >> 8);
     colours[i][2] = (uint8_t)rgb;
-#if ECAT_VIDEO_PIO
     if (i >= colours_n) colours_n = i + 1;
-#endif
 #if SQUEEZE
     luma[i] = (uint8_t)((colours[i][0] * 77 + colours[i][1] * 150 + colours[i][2] * 29) >> 8);
 #endif
@@ -350,10 +406,10 @@ static void commit(void)
 {
     colours_dirty = false;
     __dmb();
-#if FRANK_VIDEO_GRILLE
+#if ECAT_GRILLE
     if (crt_mode == 2)      /* a red, a green and a blue column, and the gap */
         for (int k = 0; k < 4; k++)
-            for (int i = 0; i < 256; i++) {
+            for (int i = 0; i < 64; i++) {
                 uint32_t v = 0;
                 for (int c = 0; c < 3; c++) {
                     int a = colours[i][c];
@@ -362,7 +418,7 @@ static void commit(void)
                     else a = a * 9 / 8 > 255 ? 255 : a * 9 / 8;
                     v = v << 4 | (uint32_t)(a >> 4);
                 }
-                grille[k][i] = (uint16_t)v;
+                grille[k << 6 | i] = (uint16_t)v;
             }
 #endif
 #if ECAT_VIDEO_PIO
@@ -409,7 +465,7 @@ bool ecat_video_crt_available(int mode)
 #elif FRANK_VIDEO_OUT_VGA
     return mode < 2;
 #else
-    return mode <= 1 || FRANK_VIDEO_GRILLE;
+    return mode <= 1 || ECAT_GRILLE;
 #endif
 }
 
@@ -423,7 +479,7 @@ void ecat_video_set_crt(int mode, int strength)
     crt_strength = strength;
     crt_dim = !mode || !strength ? 0 : strength > 5 ? FRANK_LINE_DIM2 : FRANK_LINE_DIM;
     colours_dirty = true;
-#if FRANK_VIDEO_GRILLE
+#if ECAT_GRILLE
     grille_on = false;
     if (mode == 2) {
         __dmb();
@@ -450,8 +506,12 @@ static void black(void)
 
 void ecat_video_menus_begin(void) { black(); }
 
+static frank_timing_t machine_out;
+const frank_timing_t *ecat_video_machine_timing(void) { return machine_out.h_active ? &machine_out : frank_video_cur_timing(); }
+
 void ecat_video_menus_show(void)
 {
+    if (!menus) machine_out = *frank_video_cur_timing();
     menus = true;
     mode(FRANK_MODE_640x480_60);
     window();

@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "frank/video.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,6 +47,8 @@ bool ecat_video_crt_available(int mode);
 /* ---- the menus ---- */
 /* the output black: the surface may change hands (ecat_mem.c) */
 void ecat_video_menus_begin(void);
+/* what the machine's picture goes out as (the menus have a mode of their own) */
+const frank_timing_t *ecat_video_machine_timing(void);
 /* the menus' rows on the screen, still black until their palette comes */
 void ecat_video_menus_show(void);
 void ecat_video_menus_end(void);
