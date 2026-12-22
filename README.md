@@ -1,9 +1,10 @@
 # frank-ecat
 
 Soviet and Eastern-bloc home and office computers on a single RP2350. It runs
-on the [FRANK](https://rh1.tech/projects/frank) M2 /
-[Murmulator](https://murmulator.ru) 2.0 board, with HDMI video and sound, a USB
-keyboard, and disk and tape images on a microSD card.
+on the [FRANK](https://rh1.tech/projects/frank) boards, the
+[Murmulator](https://murmulator.ru) 1 and 2 and others with an RP2350 and
+8 MB of PSRAM, with HDMI or VGA, a USB or PS/2 keyboard, gamepads, and disk and
+tape images on a microSD card.
 
 ![БК0010-01 at its prompt](screenshots/bk.png)
 
@@ -12,13 +13,16 @@ universal emulator of the computers of the USSR and its neighbours, compiled
 for the microcontroller. The machines are grouped into families; each family is
 one firmware, with its configurations and ROMs built into flash.
 
-- 1024x768 HDMI (the RP2350's HSTX), each machine's picture scaled to fit and
-  centred, at the machine's own frame rate
-- sound over HDMI, or from the board's I2S DAC
+- 1024x768 on HDMI (800x600 on VGA), each machine's picture at the largest whole
+  scale that fits, 50 frames a second as the machines have; 640x480 at 60 on M1
+  and Z0, whose HDMI is made by the PIO
+- sound from the board's DAC or PWM, or in the HDMI cable
 - tape recorders and floppy drives: images load from the card through a file
-  browser
+  browser that shows what is in them
 - both cores of the RP2350 where one is not enough (ДВК, УК-НЦ, МС 0585, Поиск)
-- menus for the files and the settings, in the colours of a Soviet manual
+- a welcome screen with the machine turning on its drawing sheet, and menus
+  over the paused machine, in 640x480
+- a CRT look: scanlines, and an aperture grille (not on M1 and Z0 HDMI)
 
 ## Machines
 
@@ -42,18 +46,28 @@ and МС 0585 at 65-85% while it loads.
 
 ## Hardware
 
-- FRANK M2 / Murmulator 2.0 with an RP2350B, 16 MB of flash and 8 MB of QSPI
-  PSRAM (chip select on GPIO 47)
-- HDMI on GPIO 12-19
-- microSD on SPI0: SCK 6, MOSI 7, MISO 4, CS 5
-- USB keyboard on the board's USB-C port
-- optional I2S DAC: DATA 9, BCLK 10, LRCK 11
+| Board | Outputs | |
+|---|---|---|
+| M2 | HDMI, VGA | FRANK M2, MegaFRANK, miniFRANK, Murmulator 2.0 |
+| PB | HDMI, VGA | FRANK PGA |
+| M1 | HDMI, VGA | Murmulator 1.x with a Pico 2 |
+| NA, NB | HDMI | FRANK Next, revisions A and B |
+| FZ | HDMI | FRANK Z0 |
+| FN | HDMI | FRANK Nano |
+| Z0 | HDMI | Waveshare RP2350-PiZero |
+| OP | HDMI, VGA | Olimex PICO-PC with a Pico 2 |
+| OL | HDMI | Olimex RP2350pc |
+| AF | HDMI | Adafruit Fruit Jam |
+
+Each needs an RP2350 with 8 MB of PSRAM. The board's pins and drivers are
+[frank-sdk](https://github.com/rh1tech/frank-sdk)'s.
 
 ## Installing
 
-1. Pick the release's firmware for the family you want, for example
-   `m2p2_frank-ecat-bk_1_00.uf2`. Hold BOOTSEL, plug the board in, and copy
-   it to the RP2350 drive (or `picotool load -x FILE.uf2`).
+1. Take the release's ZIP for your board and output, for example
+   `frank_ecat_m2_hdmi_1_00.zip`, and from it the family you want. Hold
+   BOOTSEL, plug the board in, and copy the UF2 to the RP2350 drive (or
+   `picotool load -x FILE.uf2`).
 2. Unpack `frank-ecat-sdcard_1_00.zip` onto a FAT32 microSD card. It holds
    disk and tape images, one folder per machine type:
 
@@ -67,23 +81,38 @@ and МС 0585 at 65-85% while it loads.
    Your own images go into the same folders. The ROMs are in the firmware,
    so the card holds software only. Without a card the machines still start,
    with empty drives.
-3. Plug in a USB keyboard and an HDMI display, and power the board.
+3. Plug in a keyboard and a display, and power the board.
 
 To change family, flash another firmware; the card stays the same.
 
 ## Using it
 
-At power-on the family's models are listed for 3 seconds with the last one
-used marked. Press a key to pick another.
+At power-on the model used last turns on its drawing sheet for a few seconds;
+any key starts it at once.
+Another model of the family is chosen in the settings (Machine) and starts
+at once.
 
-- **F11**: the file browser, opening in the machine's software folder. A
-  program loads into memory, a tape image goes on the machine's tape
-  recorder, a disk image into its drive.
-- **F12**: the settings: model, reset, the tape transport, HDMI or I2S sound,
-  volume, emulator info, and "Save settings to the card", which writes
-  `/ecat/frank.ini`.
+- **F11**: the files, opening in the machine's software folder. Enter loads:
+  a program into memory, a tape image into the tape recorder, a disk image into
+  its drive. Ins has more: which drive, load and restart, take out.
+- **F12** (Select + Start or Home on a gamepad): the menu: resume, files, restart,
+  settings.
+- **DEL** held while the board starts: every setting back to its default, saved.
+  The picture is then plain DVI, for a monitor that shows nothing of the HDMI
+  one, and the sound is on the board.
 
-The machine stands still while a menu is open.
+The picture is plain DVI and the sound on the board's own output until HDMI is
+chosen for the sound (a board with no other output starts with HDMI).
+
+The settings are the model, what is in the drives and the tape recorder with its
+Play, Stop and Rewind, the CRT look, the sound's output and volume, the CPU, PSRAM
+and flash clocks, and the welcome screen. They are saved to `/ecat/frank.ini` on
+leaving. By default the CPU runs at 504 MHz and the memories at the most the board
+takes. New clocks restart the board; the PSRAM is tested at them, and after a
+start that fails the defaults come back.
+
+A gamepad is the cursor keys, Space and Enter. The machine stands still while a
+menu is open.
 
 ## Building
 
@@ -99,23 +128,28 @@ so build that on the host first:
 
 Then the firmware:
 
-    CONSOLE=uart ./build.sh                  # every family, USB keyboard
-    CONSOLE=uart ./build.sh frank-ecat-bk    # one family
-    ./release.sh 1.00                        # the release UF2s and the card ZIP
+    git submodule update --init
+    ./build.sh                               # every family for M2, HDMI
+    ./build.sh --board PB --video vga bk     # one family
+    ./release.sh                             # every board: the ZIPs, and the card's
 
-`CONSOLE=uart` makes the USB port the keyboard host, with the debug console
-on UART0 (GPIO 0/1). The default, `CONSOLE=usb`, makes the USB port a CDC
-console instead, for development: no keyboard, but the console drives the
-machine, and `./flash.sh frank-ecat-bk` reflashes the board without touching
-it.
+HDMI comes from the RP2350's HSTX; M1 and Z0, whose pins it does not reach, use
+the PIO driver. `--driver pio` builds that one for any other board too.
 
-Console commands (USB CDC): a typed line goes to the machine's keyboard;
-`~C m~` opens the settings and `~C files~` the files, `~C boot~` restarts to
-the model list, `~C m N~` switches to model N, `~C k down ret~` sends keys
-(cursor, `esc`, `tab`, `bs`, `f1`..), `~C s~` prints the status, `~C prof~` a
-sampling profile (`tools/prof.py`), `~BOOT~` reboots into BOOTSEL and `~RST~`
-reboots. Every firmware feeds a watchdog: after a hang it prints where it
-stopped and enters BOOTSEL by itself.
+`./build.sh --help` lists the boards and options. The debug console is on the
+UART of NA, NB and OL, and of any board with `--console uart`; `--console usb`
+puts it on the USB port, for development: no USB keyboard, but
+`./flash.sh FILE.uf2` reflashes the board without touching it.
+
+Console commands: a typed line goes to the machine's keyboard; `~C m~` opens the
+menu and `~C files~` the files, `~C m N~` restarts as model N, `~C k down ret~`
+sends keys (cursor, `esc`, `tab`, `bs`, `f1`..), `~C del~` in the first seconds is
+DEL held at power-on, `~C s~` prints the status,
+`~C prof~` a sampling profile (`tools/prof.py`), `~C help~` the rest, `~BOOT~`
+reboots into BOOTSEL and `~RST~` reboots. A watchdog watches the firmware: after
+a hang it prints where it stopped and enters BOOTSEL by itself.
+
+`tools/host_render.sh` draws the menus and the welcome screen on the desktop.
 
 eCat3 is vendored in `ecat3/`, with every change guarded by `ECAT_EMBEDDED` and
 listed in `ecat3/PATCHES.md`; `tools/host_check.sh` runs eCat3's own tests on
@@ -139,11 +173,8 @@ The emulator
   [dsk_tools](https://github.com/Ptr314/dsk_tools)
 
 Libraries and drivers
-- **drewpo28 and the pico-spec authors**:
-  [pico-speccy](https://github.com/drewpo28/pico-speccy), the HDMI driver with
-  its HSTX back-end and audio data islands, and the menu navigation; after
-  [ESPectrum](https://github.com/EremusOne/ESPectrum) and DnCraptor's
-  [pico-spec](https://github.com/DnCraptor/pico-spec)
+- [frank-sdk](https://github.com/rh1tech/frank-sdk): the boards, video, sound,
+  storage and input; its own acknowledgements list the drivers' authors
 - **Raspberry Pi Ltd**: the [Pico SDK](https://github.com/raspberrypi/pico-sdk)
 - **Ha Thach**: [TinyUSB](https://github.com/hathach/tinyusb)
 - **ChaN**: [FatFs](http://elm-chan.org/fsw/ff/)
@@ -153,9 +184,7 @@ Libraries and drivers
 
 RP2350 port
 - **Mikhail Matveev** ([rh1.tech](https://rh1.tech), xtreme@rh1.tech): the
-  port to RP2350, the board support (from
-  [frank-quake2](https://github.com/rh1tech/frank-quake2) and frank-castle),
-  the menus (from frank-dino) and the speed work
+  port to RP2350, the menus and the speed work
 
 ## License
 

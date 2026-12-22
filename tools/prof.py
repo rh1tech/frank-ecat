@@ -9,7 +9,7 @@
 # the sampled PCs read back, resolved against the ELF's symbols, a table of
 # functions by share of the samples.
 #
-# Usage: tools/prof.py build/frank-ecat-agat.elf [US | c1:US for core 1 | lr:US with callers | c1:lr:US] [PORT] [TOP]
+# Usage: tools/prof.py build/m2-hdmi-usb/m2_frank-ecat-agat.elf [US | c1:US for core 1 | lr:US with callers | c1:lr:US] [PORT] [TOP]
 
 import bisect, subprocess, sys, time
 import serial

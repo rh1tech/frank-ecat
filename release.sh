@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# frank-ecat — eCat3 (retro computers emulator) on RP2350 (FRANK M2)
+# frank-ecat — eCat3 (retro computers emulator) on the FRANK boards (RP2350)
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # https://github.com/rh1tech/frank-ecat
@@ -8,15 +8,16 @@
 #
 # release.sh — the release files of frank-ecat
 #
-# Usage: ./release.sh VERSION [--publish]
-#   VERSION    e.g. 1.00 (written to version.txt, shown in Emulator info)
+# Usage: ./release.sh [VERSION] [--publish]
+#   VERSION    e.g. 1.01, written to version.txt (default: the one there)
 #   --publish  also tag vVERSION, push the tag and create the GitHub release
-#              (gh CLI) with the files and release/notes_A_BB.md
+#              (gh CLI) with the ZIPs and release/notes_A_BB.md
+# Environment: CONFIGS="M2:hdmi PB:vga" builds only these
 #
-# Output, in release/:
-#   m2p2_frank-ecat-<family>_A_BB.uf2   one per family: USB keyboard host,
-#                                       debug console on UART0 (CONSOLE=uart)
-#   frank-ecat-sdcard_A_BB.zip          /ecat/software/<machine type>/ for the card
+# Output, in release/, all at 504 MHz:
+#   frank_ecat_<board>_<video>_A_BB.zip   the eleven families' UF2s for a board:
+#                                         HDMI on every board, VGA on M1 M2 PB OP
+#   frank-ecat-sdcard_A_BB.zip            /ecat/software/<machine type>/ for the card
 #
 # Needs the host console build of eCat3 in build-host (see README).
 
@@ -24,10 +25,17 @@ set -e
 cd "$(dirname "$0")"
 
 FAMILIES="rk86 agat bk dvk uknc e85 poisk orion irisha unior pravetz"
+CONFIGS="${CONFIGS:-M1:hdmi M2:hdmi PB:hdmi NA:hdmi NB:hdmi FZ:hdmi FN:hdmi Z0:hdmi OP:hdmi AF:hdmi OL:hdmi M1:vga M2:vga PB:vga OP:vga}"
 
-VERSION_DOT="${1:?usage: ./release.sh VERSION [--publish]}"
 PUBLISH=0
-[ "${2:-}" = "--publish" ] && PUBLISH=1
+VERSION_DOT=
+for a in "$@"; do
+    case "$a" in
+        --publish) PUBLISH=1 ;;
+        *) VERSION_DOT="$a" ;;
+    esac
+done
+[ -n "$VERSION_DOT" ] || VERSION_DOT="$(sed 's/ /./' version.txt)"
 MAJOR=$((10#${VERSION_DOT%%.*}))
 MINOR=$((10#${VERSION_DOT##*.}))
 VERSION_DOT="${MAJOR}.$(printf '%02d' $MINOR)"
@@ -35,17 +43,31 @@ VERSION="${MAJOR}_$(printf '%02d' $MINOR)"
 
 [ -x build-host/eCat3-headless ] || { echo "no build-host/eCat3-headless: build eCat3 for the host first (README)" >&2; exit 1; }
 
-echo "$MAJOR $(printf '%02d' $MINOR)" > version.txt
+[ "$(cat version.txt)" = "$MAJOR $(printf '%02d' $MINOR)" ] || echo "$MAJOR $(printf '%02d' $MINOR)" > version.txt
 echo "frank-ecat $VERSION_DOT"
 
 mkdir -p release
-# the core first: in a fresh build directory the families' hot-function
-# lists (tools/hot_sections.py) would ask for its objects before they exist
-BUILD_DIR=build-release CONSOLE=uart ./build.sh ecat_core
-BUILD_DIR=build-release CONSOLE=uart ./build.sh $(for f in $FAMILIES; do printf 'frank-ecat-%s ' "$f"; done)
-for f in $FAMILIES; do
-    cp "build-release/frank-ecat-$f.uf2" "release/m2p2_frank-ecat-${f}_${VERSION}.uf2"
+FAILED=
+for c in $CONFIGS; do
+    board=$(printf '%s' "${c%:*}" | tr '[:upper:]' '[:lower:]') video=${c#*:}
+    dir="build/release-$board-$video"
+    echo "=== $board $video"
+    if ! log=$(BUILD_DIR="$PWD/$dir" ./build.sh --board "$board" --video "$video" 2>&1); then
+        printf '%s\n' "$log" | grep -E "error|FAILED|overflow" | head -20
+        FAILED="$FAILED $c"
+        continue
+    fi
+    name="frank_ecat_${board}_${video}_${VERSION}"
+    STAGE=$(mktemp -d)
+    mkdir "$STAGE/$name"
+    for f in $FAMILIES; do
+        cp "$dir/${board}_frank-ecat-$f.uf2" "$STAGE/$name/frank_ecat_${f}_${board}_${video}_${VERSION}.uf2"
+    done
+    rm -f "release/$name.zip"
+    (cd "$STAGE" && zip -rqX "$OLDPWD/release/$name.zip" "$name")
+    rm -rf "$STAGE"
 done
+[ -z "$FAILED" ] || { echo "Failed:$FAILED" >&2; exit 1; }
 
 ZIP="$PWD/release/frank-ecat-sdcard_${VERSION}.zip"
 STAGE=$(mktemp -d)
@@ -61,8 +83,7 @@ Copy the "ecat" folder to the root of a FAT32 microSD card:
 
 The machines' ROMs and configurations are in the firmware (UF2); the card
 holds software only. Your own images go into the same folders. The firmware
-writes its own files there too: /ecat/frank.ini (F12, "Save settings to the
-card") and /ecat/<family>.last (the last model used).
+writes its own files there too: /ecat/frank.ini (the settings) and /ecat/<family>.last (the last model used).
 
 https://github.com/rh1tech/frank-ecat
 EOF
@@ -79,5 +100,5 @@ if [ "$PUBLISH" = 1 ]; then
     git tag -a "v$VERSION_DOT" -m "frank-ecat $VERSION_DOT"
     git push origin "v$VERSION_DOT"
     gh release create "v$VERSION_DOT" --title "frank-ecat $VERSION_DOT" --notes-file "$NOTES" \
-        release/*_"${VERSION}".uf2 "$ZIP"
+        release/frank_ecat_*_"${VERSION}".zip "$ZIP"
 fi

@@ -237,6 +237,7 @@ set(GUI_SOURCES
     dialogs/debugger/debuggerwindow.h dialogs/debugger/debuggerwindow.cpp
     dialogs/debugger/memorywindow.h dialogs/debugger/memorywindow.cpp
     dialogs/smkwindow.h dialogs/smkwindow.cpp
+    dialogs/azbkwindow.h dialogs/azbkwindow.cpp
     dialogs/bkscreenwindow.h dialogs/bkscreenwindow.cpp
     dialogs/taperecorder.h dialogs/taperecorder.cpp dialogs/taperecorder.ui
     dialogs/keyboardwindow.h dialogs/keyboardwindow.cpp
@@ -442,6 +443,18 @@ if(QT_VERSION_MAJOR EQUAL 6 AND RENDERER_OPENGL)
     )
 endif()
 
+# A static Qt links every plugin of the kit into the exe: ten image formats
+# (webp, tiff, jpeg with libjpeg...) cost 1.4 MB. The program reads PNG, which
+# QtGui decodes itself, and GIF (the tape recorder animation); the keyboard
+# draws its SVG through QSvgRenderer, not through an icon engine. A shared
+# build loads plugins at run time, and the call changes nothing there
+if(QT_VERSION_MAJOR EQUAL 6 AND COMMAND qt_import_plugins)
+    qt_import_plugins(${PROJECT_NAME}
+        INCLUDE_BY_TYPE imageformats Qt::QGifPlugin
+        EXCLUDE_BY_TYPE iconengines
+    )
+endif()
+
 # Different platforms setup
 
 if(APPLE)
@@ -587,4 +600,17 @@ if(ENABLE_WARNINGS)
             endif()
         endif()
     endforeach()
+endif()
+
+# Physical keyboard regressions run all platform tables on any build host.
+option(ENABLE_HOST_KEY_TESTS "Build physical host keyboard regression checks" OFF)
+if(ENABLE_HOST_KEY_TESTS)
+    enable_testing()
+    add_executable(host-key-tests ../tests/host_key_tests.cpp)
+    target_include_directories(host-key-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(host-key-tests PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+    if(MSVC)
+        target_compile_options(host-key-tests PRIVATE /utf-8 /permissive-)
+    endif()
+    add_test(NAME host-keys COMMAND host-key-tests)
 endif()

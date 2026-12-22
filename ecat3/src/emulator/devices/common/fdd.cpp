@@ -4,6 +4,7 @@
 // Description: FDD device, source
 
 #include <cstring>
+#include <memory>
 
 #include "fdd.h"
 #include "emulator/utils.h"
@@ -86,9 +87,18 @@ emulator::Result FDD::load_config(SystemData *sd)
     } catch (std::exception &e) {
         return emulator::Result::error(emulator::ErrorCode::ConfigError, "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect fdd parameters for")) + "} " + name);
     }
+    m_config_tracks = tracks;
+    m_max_tracks = (int)read_confg_value(cd, "max_tracks", false, (unsigned int)tracks);
+    if (m_max_tracks < tracks || sides * m_max_tracks > (int)(sizeof(track_indexes) / sizeof(track_indexes[0])))
+        return emulator::Result::error(emulator::ErrorCode::ConfigError, "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect fdd parameters for")) + "} " + name + " (max_tracks)");
 
     files_save = cd->get_parameter("files_save", false).value;
     if (files_save.empty()) files_save = files;
+
+    //Milliseconds of the clock source; a drive without it needs no clock
+    const unsigned int change_ms = read_confg_value(cd, "change_time", false, (unsigned int)0);
+    m_change_clocks = (unsigned int)((uint64_t)m_system_clock * change_ms / 1000);
+    m_clocked = m_change_clocks > 0;
 
     std::string s = read_confg_value(cd, "mode", false, std::string("logical"));
     if (s == "logical")
@@ -155,6 +165,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
     std::string ext = dsk_tools::get_file_ext(file_name);  // returns ".ext" lowercase
     std::string base_name = dsk_tools::get_filename(file_name);
     const unsigned int old_generation = m_generation;
+    const bool was_loaded = loaded;
 
     if (ext == ".hfe") {
         if (fdd_mode != FDD_MODE_LOGICAL && fdd_mode != FDD_MODE_IBM_MFM && fdd_mode != FDD_MODE_IBM_FM
@@ -317,8 +328,16 @@ emulator::Result FDD::load_image(const std::string &file_name)
         if (fdd_mode != FDD_MODE_AGAT_840)
             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "AIM files supported on Agat 840k drives only!")) + "}");
-        if (buffer != nullptr) delete [] buffer;
-        buffer = load_aim_image(file_name, sides, tracks, disk_size, track_indexes, aim_codes);
+        // The loader throws on a file it cannot take, before it changes
+        // anything: the drive keeps its disk, as with the converters below
+        uint8_t * converted = nullptr;
+        try {
+            converted = load_aim_image(file_name, sides, tracks, disk_size, track_indexes, aim_codes);
+        } catch (const std::exception &e) {
+            return emulator::Result::error(emulator::ErrorCode::ConfigError, e.what());
+        }
+        delete [] buffer;
+        buffer = converted;
         track_mode = FDD_MODE_WHOLE_TRACK;
         position = 0;
         loaded = true;
@@ -331,32 +350,33 @@ emulator::Result FDD::load_image(const std::string &file_name)
             // A shorter image is accepted as a disk whose remaining tracks
             // are blank: БК images come as 40- and 80-track dumps of the
             // same geometry, and the drive itself does not care
-            if (file_size > 0 && file_size <= static_cast<long long>(disk_size))
-            {
-                if (buffer != nullptr) delete [] buffer;
-                buffer = new uint8_t[disk_size];
-                memset(buffer, 0, disk_size);
-                m_deleted.clear();
-
-                dsk_tools::UTF8_ifstream file(file_name, std::ios::binary);
-                if (file.is_open()) {
-                    file.read(reinterpret_cast<char*>(buffer), file_size);
-                    file.close();
-
-                    track_mode = FDD_MODE_SECTORS;
-                    sides_layout = layout_for_file(file_name);
-                    loaded = true;
-                    m_generation++;
-                    this->file_name = base_name;
-                } else {
-                    return emulator::Result::error(emulator::ErrorCode::ConfigError,
-                        "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
-                }
-            } else {
-                this->file_name = "";
+            if (file_size <= 0 || file_size > static_cast<long long>(disk_size))
                 return emulator::Result::error(emulator::ErrorCode::ConfigError,
                     "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect disk image size for")) + "} " + file_name);
-            }
+
+            // The file is read whole before the drive gives up its disk: one
+            // that does not open or comes back short leaves that disk in,
+            // with its name, as every other kind of image does
+            dsk_tools::UTF8_ifstream file(file_name, std::ios::binary);
+            if (!file.is_open())
+                return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                    "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
+            std::unique_ptr<uint8_t[]> image(new uint8_t[disk_size]());
+            file.read(reinterpret_cast<char*>(image.get()), (std::streamsize)file_size);
+            //good(): the MinGW stream has no gcount(), and a short read clears it in both
+            if (!file.good())
+                return emulator::Result::error(emulator::ErrorCode::ConfigError,
+                    "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
+            file.close();
+
+            delete [] buffer;
+            buffer = image.release();
+            m_deleted.clear();
+            track_mode = FDD_MODE_SECTORS;
+            sides_layout = layout_for_file(file_name);
+            loaded = true;
+            m_generation++;
+            this->file_name = base_name;
         } else {
             // Convert to MFM. The converters throw on a file they cannot take
             // (too short, unreadable); the drive keeps its disk then, and the
@@ -387,10 +407,16 @@ emulator::Result FDD::load_image(const std::string &file_name)
                     case FDD_MODE_IBM_FM:
                     case FDD_MODE_IBM_MFM: {
                         // Плоский образ секторов - дорожки, как их размечает
-                        // ПЗУ. Образ короче геометрии - остаток пустой
+                        // ПЗУ. Образ короче геометрии привода - остаток пустой;
+                        // длиннее (MK-DOS размечает 81-83 дорожки) - привод
+                        // растет под него до max_tracks целыми дорожками, и
+                        // сохраняется столько же. Каждый образ начинает с
+                        // геометрии конфигурации, а не с прежнего диска
                         const long long file_size = dsk_tools::utf8_file_size(file_name);
-                        const long long flat_size = (long long)sides * tracks * sectors * sector_size;
-                        if (file_size <= 0 || file_size > flat_size)
+                        const long long track_bytes = (long long)sides * sectors * sector_size;
+                        long long want = m_config_tracks;
+                        if (file_size > want * track_bytes) want = (file_size + track_bytes - 1) / track_bytes;
+                        if (file_size <= 0 || want > m_max_tracks)
                             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Incorrect disk image size for")) + "} " + file_name);
                         std::vector<uint8_t> flat((size_t)file_size, 0);
@@ -399,6 +425,7 @@ emulator::Result FDD::load_image(const std::string &file_name)
                             return emulator::Result::error(emulator::ErrorCode::ConfigError,
                                 "{FDD|" + std::string(QT_TRANSLATE_NOOP("FDD", "Error opening file")) + "} " + file_name);
                         file.read(reinterpret_cast<char*>(flat.data()), (std::streamsize)flat.size());
+                        tracks = (int)want;
                         sides_layout = layout_for_file(file_name);
                         if (fdd_mode == FDD_MODE_IBM_FM)
                             converted = generate_tracks_ibm_fm(flat.data(), flat.size(), sides, tracks, sectors, sector_size,
@@ -433,7 +460,12 @@ emulator::Result FDD::load_image(const std::string &file_name)
             this->file_name = base_name;
         }
     }
-    if (m_generation != old_generation) m_modified = false;
+    if (m_generation != old_generation) {
+        m_modified = false;
+        //Over a disk in the middle of its own change the window starts again
+        m_changed = was_loaded && (m_changed || m_disk_age >= m_change_clocks);
+        m_disk_age = 0;
+    }
     //Every branch that took the image ends by naming it; one that did not
     //(an unknown extension) leaves the previous image and its path alone
     if (loaded && this->file_name == base_name) {
@@ -1073,6 +1105,13 @@ bool FDD::is_protected()
     return write_protect;
 }
 
+//Clocked only with a change_time
+void FDD::clock(unsigned int counter)
+{
+    if (m_disk_age < m_change_clocks)
+        m_disk_age = (counter < m_change_clocks - m_disk_age) ? m_disk_age + counter : m_change_clocks;
+}
+
 bool FDD::is_index()
 {
     //TODO: tune conditions
@@ -1365,6 +1404,10 @@ void FDD::save_state(StateWriter &w)
     w.b("protected", write_protect);
     w.b("loaded", loaded);
     w.n("generation", m_generation);
+    if (m_disk_age < m_change_clocks) {
+        w.n("disk_age", m_disk_age);
+        w.b("changed", m_changed);
+    }
     //The led is timed against the host clock and starts again from now
 
     if (!loaded || buffer == nullptr || disk_size <= 0) return;
@@ -1457,6 +1500,12 @@ emulator::Result FDD::load_state(const StateReader &r)
     r.b("protected", write_protect);
     m_modified = false;
     m_deleted.clear();
+    //Without the keys the disk of the snapshot has been in long enough
+    m_disk_age = m_change_clocks;
+    m_changed = false;
+    r.u("disk_age", m_disk_age);
+    r.b("changed", m_changed);
+    if (m_disk_age > m_change_clocks) m_disk_age = m_change_clocks;
 
     bool was_loaded = false;
     if (!r.b("loaded", was_loaded) || !was_loaded) return emulator::Result::ok();
@@ -1611,6 +1660,7 @@ std::vector<DeviceFieldInfo> FDD::get_device_fields()
 {
     std::vector<DeviceFieldInfo> r = ComputerDevice::get_device_fields();
     r.push_back({"loaded",      "1 if an image is loaded",              false});
+    r.push_back({"ready",       "1 if the drive is ready: loaded and not being changed (change_time)", false});
     r.push_back({"modified",    "1 if the machine changed the disk since it was loaded", false});
     r.push_back({"file",        "Name of the loaded image",             false});
     r.push_back({"path",        "Full path of the loaded image",        false});
@@ -1620,6 +1670,7 @@ std::vector<DeviceFieldInfo> FDD::get_device_fields()
     r.push_back({"motor",       "1 if the motor is on",                 false});
     r.push_back({"led",         "1 if the activity led is on",          false});
     r.push_back({"track",       "Current track",                        false});
+    r.push_back({"tracks",      "Tracks of the disk: the drive's, or more for a longer sector image (max_tracks)", false});
     r.push_back({"sector",      "Current sector",                       false});
     r.push_back({"side",        "Current side",                         false});
     r.push_back({"position",    "Current position on a track",          false});
@@ -1659,12 +1710,14 @@ bool FDD::get_field(const std::string &field, unsigned int from, unsigned int to
 
     out.numeric = true;
     if (field == "loaded")      { out.values.push_back(loaded?1:0);         return true; }
+    if (field == "ready")       { out.values.push_back(is_ready()?1:0);     return true; }
     if (field == "modified")    { out.values.push_back(m_modified?1:0);     return true; }
     if (field == "protected")   { out.values.push_back(write_protect?1:0);  return true; }
     if (field == "selected")    { out.values.push_back(is_selected()?1:0);  return true; }
     if (field == "motor")       { out.values.push_back(motor_on?1:0);       return true; }
     if (field == "led")         { out.values.push_back(is_led_on()?1:0);    return true; }
     if (field == "track")       { out.values.push_back(track);              return true; }
+    if (field == "tracks")      { out.values.push_back(tracks);             return true; }
     if (field == "sector")      { out.values.push_back(sector);             return true; }
     if (field == "side")        { out.values.push_back(side);               return true; }
 

@@ -5,6 +5,8 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QStandardPaths>
 #include <QFontDatabase>
 #include <QEvent>
@@ -60,12 +62,14 @@
 #include "dialogs/debugger/debuggerwindow.h"
 #include "dialogs/debugger/memorywindow.h"
 #include "dialogs/smkwindow.h"
+#include "dialogs/azbkwindow.h"
 #include "dialogs/bkscreenwindow.h"
 #include "dialogs/portwindow.h"
 #include "dialogs/openconfigwindow.h"
 #include "emulator/devices/common/fdd.h"
 #include "emulator/devices/common/hdd_image.h"
 #include "emulator/devices/common/tape.h"
+#include "emulator/script/platform_launch.h"
 #include "emulator/script/script_parser.h"
 #include "dialogs/taperecorder.h"
 #include "dialogs/keyboardwindow.h"
@@ -96,11 +100,8 @@ MainWindow::MainWindow(const QString &config_file, const QString &script_file, i
     , script_file(script_file)
     //, fdc(nullptr)
 {
-    QFontDatabase::addApplicationFont(":/fonts/mono-bold");
+    //The fixed-pitch font of the debugger and the script editor (dbg::font())
     QFontDatabase::addApplicationFont(":/fonts/mono-regular");
-    QFontDatabase::addApplicationFont(":/fonts/mono-semibold");
-    QFontDatabase::addApplicationFont(":/fonts/consolas");
-    QFontDatabase::addApplicationFont(":/fonts/dos");
 
     QString app_path = QApplication::applicationDirPath();
     QString current_path = QDir::currentPath();
@@ -373,6 +374,7 @@ MainWindow::MainWindow(const QString &config_file, const QString &script_file, i
     DWM->register_debug_window("taperecorder", &CreateTapeWindow);
     DWM->register_debug_window("register", &CreatePortWindow);
     DWM->register_debug_window("smk512", &CreateSMKWindow, QT_TRANSLATE_NOOP("DebugMenu", "SMK-512..."));
+    DWM->register_debug_window("azbk", &CreateAZBKWindow, QT_TRANSLATE_NOOP("DebugMenu", "AZBK..."));
     DWM->register_debug_window("bk-display", &CreateBKScreenWindow, QT_TRANSLATE_NOOP("DebugMenu", "BK screen..."));
 
     #ifdef RENDERER_SDL2
@@ -476,7 +478,25 @@ void MainWindow::showEvent(QShowEvent* event)
 
         //The script is parsed before the machine is loaded: its MACHINE command
         //may name the configuration to start with
-        if (!script_file.isEmpty())
+        bool launch = false;
+        if (!launch_platform.isEmpty())
+        {
+            //--platform is one line of script, PLATFORM: loading it puts the
+            //launch script of the platform in its place, MACHINE first. Named
+            //in the cache, so a log of its errors does not land in deploy/
+            emulator::Result res = e->load_script_text(
+                platform_script_text(launch_platform.toStdString(), launch_program.toStdString()),
+                platform_script_name(e->cache_path));
+            if (!res) {
+                //Somebody started the window to play a program: the reason
+                //goes on the screen, and the machine of the ini comes up
+                QMessageBox::warning(this, tr("Error"), translateResultMessage(res.message));
+            } else {
+                launch = true;
+                first_config = resolve_startup_path(QString::fromStdString(e->script_machine()));
+            }
+        }
+        else if (!script_file.isEmpty())
         {
             QString path = QFileInfo(script_file).exists()
                 ? QFileInfo(script_file).absoluteFilePath()
@@ -492,22 +512,32 @@ void MainWindow::showEvent(QShowEvent* event)
                     first_config = resolve_startup_path(QString::fromStdString(machine));
             }
         }
+        const bool scripted = launch || !script_file.isEmpty();
 
         startup_load = !cmdline_config.isEmpty();
-        cmdline_starting = !script_file.isEmpty();
+        cmdline_starting = scripted;
         //The script starts with the machine, at its first clock: started
         //after the load it would begin wherever the machine had got to
         //meanwhile, which depends on the host (Emulator::arm_script())
-        e->arm_script(!script_file.isEmpty());
-        load_config(first_config, false, script_file.isEmpty());
+        e->arm_script(scripted);
+        load_config(first_config, false, !scripted);
         cmdline_starting = false;
         startup_load = false;
         CreateScreenMenu();
 
         //A machine that did not load never ran to start the script
         if (!e->loaded) e->arm_script(false);
-        if (!script_file.isEmpty()) start_script();
+        //A launch script has no EXIT to close the window with: it ends with the
+        //program running, and the machine is the user's from then on
+        if (scripted) start_script(!launch);
+        launch_running = launch && e->loaded;
     }
+}
+
+void MainWindow::set_platform_launch(const QString &platform, const QString &program)
+{
+    launch_platform = platform;
+    launch_program = program;
 }
 
 void MainWindow::start_script(bool from_cmdline)
@@ -516,6 +546,9 @@ void MainWindow::start_script(bool from_cmdline)
 
     fdd_autosave_all();
     fdd_autosave_held = true;
+
+    //Whatever ran before is no launch of a program any more
+    launch_running = false;
 
     //A script from the command line runs through the same controls as a
     //recording, the only difference being that its EXIT closes the window
@@ -684,6 +717,49 @@ void MainWindow::CreateHDDMenu(unsigned int n)
     ui->toolBar->insertWidget(ui->actionSaveState, hdd_button[n]);
 }
 
+//Гнездо карты microSD: карта - папка компьютера. Пункты - выбрать папку,
+//писать ли машине в нее, вынуть карту и вернуть папку конфигурации
+void MainWindow::CreateSDMenu(unsigned int n)
+{
+    sd_menu[n] = new QMenu(this);
+    QAction * a1 = new QAction(MainWindow::tr("<No card>"), this);
+    a1->setIcon(QIcon(":/icons/sdcard_none"));
+    a1->setEnabled(false);
+    QAction * a2 = new QAction(MainWindow::tr("Choose a folder..."), this);
+    a2->setIcon(QIcon(":/icons/open"));
+    connect(a2, &QAction::triggered, this, [this, n](){sd_open(n);});
+    QAction * a3 = new QAction(MainWindow::tr("Write into the folder"), this);
+    a3->setCheckable(true);
+    connect(a3, &QAction::triggered, this, [this, n](){sd_write(n);});
+    QAction * a4 = new QAction(MainWindow::tr("Remove the card"), this);
+    a4->setIcon(QIcon(":/icons/eject"));
+    connect(a4, &QAction::triggered, this, [this, n](){sd_eject(n);});
+    QAction * a5 = new QAction(MainWindow::tr("Default folder"), this);
+    connect(a5, &QAction::triggered, this, [this, n](){sd_default(n);});
+    sd_menu[n]->addAction(a1);
+    sd_menu[n]->addSeparator();
+    sd_menu[n]->addAction(a2);
+    sd_menu[n]->addAction(a3);
+    sd_menu[n]->addAction(a4);
+    sd_menu[n]->addAction(a5);
+    //A script, an MCP client or the remembered disks may have changed the card
+    connect(sd_menu[n], &QMenu::aboutToShow, this, [this, n, a5](){
+        if (n < sds.size()) sd_show(n);
+        a5->setEnabled(n < sds.size() && e->has_remembered_disk(sds[n]->name));
+    });
+
+    sd_button[n] = new QToolButton();
+    sd_button[n]->setIcon(QIcon(":/icons/sdcard_none"));
+    sd_button[n]->setMenu(sd_menu[n]);
+    sd_button[n]->setPopupMode(QToolButton::MenuButtonPopup);
+    sd_button[n]->setFocusPolicy(Qt::NoFocus);
+    sd_button[n]->setToolTip(drive_title(sds[n], MainWindow::tr("microSD card")));
+
+    connect(sd_button[n], &QToolButton::clicked, this, [this, n](){sd_open(n);});
+
+    ui->toolBar->insertWidget(ui->actionSaveState, sd_button[n]);
+}
+
 MainWindow::~MainWindow()
 {
     delete ui;
@@ -737,16 +813,28 @@ void MainWindow::CreateScreenMenu()
         if (!found) style_menu->actions().first()->setChecked(true);
     }
 
-    //How much sound waits for the audio device, a setting of the host. Works at
-    //once, by one short gap or cut
-    if (sound_latency_menu == nullptr) {
+    //Settings of the host for the sound of every machine. The submenus are made
+    //once with it and only filled again here: made anew at every switch of
+    //language, they would pile up inside it
+    if (sound_menu == nullptr) {
         //Settings, after the host settings and before About
-        sound_latency_menu = new QMenu(this);
+        sound_menu = new QMenu(this);
         const QList<QAction*> acts = ui->menuHelp->actions();
         const int at = acts.indexOf(ui->actionRecPanel);
-        ui->menuHelp->insertMenu((at >= 0 && at + 1 < acts.size())?acts[at + 1]:nullptr, sound_latency_menu);
+        ui->menuHelp->insertMenu((at >= 0 && at + 1 < acts.size())?acts[at + 1]:nullptr, sound_menu);
+        sound_latency_menu = sound_menu->addMenu(QString());
+        sound_rate_menu = sound_menu->addMenu(QString());
+        sound_filter_menu = sound_menu->addMenu(QString());
+        //A video keeps the rate it began with
+        connect(sound_menu, &QMenu::aboutToShow, this, [this](){
+            sound_rate_menu->setEnabled(e == nullptr || !e->video_recording());
+        });
     }
-    sound_latency_menu->setTitle(tr("Sound latency"));
+    sound_menu->setTitle(tr("Sound"));
+
+    //How much sound waits for the audio device. Works at once, by one short
+    //gap or cut
+    sound_latency_menu->setTitle(tr("Latency"));
     clear_menu(sound_latency_menu);
     {
         const int current = atoi(e->read_setup("Sound", "latency", "0").c_str());
@@ -763,6 +851,57 @@ void MainWindow::CreateScreenMenu()
             la->setCheckable(true);
             la->setChecked(current == ms);
         }
+    }
+
+    //The rate the audio device is opened at, for every machine; Auto leaves it
+    //to the machine (22050 Hz unless its configuration says otherwise). Works
+    //at once, the device is opened again
+    sound_rate_menu->setTitle(tr("Sample rate"));
+    clear_menu(sound_rate_menu);
+    {
+        const int current = atoi(e->read_setup("Sound", "rate", "0").c_str());
+        static const int RATES[] = {0, 22050, 44100, 48000};
+        QActionGroup * rate_group = new QActionGroup(sound_rate_menu);
+        for (size_t i = 0; i < sizeof(RATES) / sizeof(RATES[0]); i++) {
+            const int hz = RATES[i];
+            QAction * ra = sound_rate_menu->addAction(
+                hz == 0 ? tr("Auto") : tr("%1 Hz").arg(hz),
+                [this, hz]{
+                    e->write_setup("Sound", "rate", std::to_string(hz));
+                    e->set_sound_rate(hz);
+                });
+            ra->setActionGroup(rate_group);
+            ra->setCheckable(true);
+            ra->setChecked(current == hz);
+        }
+        //A rate of the ini the menu does not offer still works, and none is
+        //marked then rather than a wrong one; one out of 8000-192000 is Auto
+        //(GenericSound::load_config)
+        if (current < 8000 || current > 192000) sound_rate_menu->actions().first()->setChecked(true);
+    }
+
+    //The cutoff of the low-pass filter of every machine. Off by default: the
+    //5 kHz the machines had made the sound dull. A cutoff at or above half the
+    //sample rate filters nothing
+    sound_filter_menu->setTitle(tr("Filter"));
+    clear_menu(sound_filter_menu);
+    {
+        const int current = atoi(e->read_setup("Sound", "filter", "0").c_str());
+        static const int CUTOFFS[] = {0, 5000, 10000, 15000, 20000};
+        QActionGroup * filter_group = new QActionGroup(sound_filter_menu);
+        for (size_t i = 0; i < sizeof(CUTOFFS) / sizeof(CUTOFFS[0]); i++) {
+            const int hz = CUTOFFS[i];
+            QAction * fa = sound_filter_menu->addAction(
+                hz == 0 ? tr("Off", "filter") : tr("%1 kHz").arg(hz / 1000),
+                [this, hz]{
+                    e->write_setup("Sound", "filter", std::to_string(hz));
+                    e->set_sound_filter(hz);
+                });
+            fa->setActionGroup(filter_group);
+            fa->setCheckable(true);
+            fa->setChecked(current == hz);
+        }
+        if (current <= 0) sound_filter_menu->actions().first()->setChecked(true);
     }
 
     //Speed of the machine's mouse, a setting of the host rather than of a machine
@@ -875,6 +1014,18 @@ void MainWindow::CreateScreenMenu()
             if (dir.isEmpty()) dir = QString::fromStdString(e->work_path) + "/video";
             dir = QFileDialog::getExistingDirectory(this, tr("Folder for videos"), dir);
             if (!dir.isEmpty()) e->write_setup("Video", "video_folder", QDir::toNativeSeparators(dir).toStdString());
+        });
+        video_menu->addAction(tr("Open folder"), [this]{
+            if (e == nullptr) return;
+            QString dir = QString::fromStdString(e->read_setup("Video", "video_folder", ""));
+            if (dir.isEmpty()) dir = QString::fromStdString(e->work_path) + "/video";
+            if (!QDir().mkpath(dir)) {
+                QMessageBox::warning(this, tr("Error"), tr("Unable to create the folder ") + dir);
+                return;
+            }
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(dir).absolutePath()))) {
+                QMessageBox::warning(this, tr("Error"), tr("Unable to open the folder ") + dir);
+            }
         });
         video_menu->addAction(tr("Path to ffmpeg..."), [this]{
             const QString file = QFileDialog::getOpenFileName(this, tr("Path to ffmpeg"), find_ffmpeg());
@@ -1172,6 +1323,14 @@ void MainWindow::UpdateToolbar()
         hdds.clear();
         hdds_found = 0;
     }
+    if (sds_found > 0) {
+        for (unsigned int i = 0; i < sds_found; i++) {
+            delete sd_button[i];
+            delete sd_menu[i];
+        }
+        sds.clear();
+        sds_found = 0;
+    }
 
     if (tape_action != nullptr) {
         ui->toolBar->removeAction(tape_action);
@@ -1223,8 +1382,19 @@ void MainWindow::UpdateToolbar()
         buttons_added++;
         hdd_show(i);
     }
+    //Гнезда карт microSD (AZBK): карта - папка компьютера. В веб-версии их нет
+    std::vector<ComputerDevice*> sd_devices = e->dm->find_devices_by_class("sdcard");
+    sds_found = sd_devices.size();
+    if (sds_found > sizeof(sd_button)/sizeof(sd_button[0]))
+        sds_found = sizeof(sd_button)/sizeof(sd_button[0]);
+    for (unsigned int i = 0; i < sds_found; i++) {
+        sds.push_back(sd_devices[i]);
+        CreateSDMenu(i);
+        buttons_added++;
+        sd_show(i);
+    }
 
-    if (fdds_found > 0 || hdds_found > 0) {
+    if (fdds_found > 0 || hdds_found > 0 || sds_found > 0) {
         if (fdd_timer == nullptr)
         {
             fdd_timer = new QTimer(this);
@@ -1265,7 +1435,7 @@ void MainWindow::UpdateToolbar()
 #endif
 
     // Device options
-    bool has_hw_buttons = (fdds_found > 0 || hdds_found > 0 || tape_devices.size() != 0);
+    bool has_hw_buttons = (fdds_found > 0 || hdds_found > 0 || sds_found > 0 || tape_devices.size() != 0);
     bool options_separator_added = false;
 
     SystemData * sd = e->get_system_data();
@@ -1471,7 +1641,7 @@ void MainWindow::keyPressEvent( QKeyEvent *event )
 
         // qDebug() << "Key pressed: scan " << event->nativeScanCode() << "virtual" << event->nativeVirtualKey() << "key" << Qt::hex << event->key();
         const int key = host_layout_key(event);
-        e->host_key(key, event->nativeScanCode(), event->modifiers(), true);
+        e->host_key(key, host_key_identity(event), event->modifiers(), true);
 
         if (key == EmuKey::Cancel) {
             //Ctrl+Break resets the machine, see Emulator::key_event(); the
@@ -1480,7 +1650,7 @@ void MainWindow::keyPressEvent( QKeyEvent *event )
             args.push_back((event->modifiers() & Qt::AltModifier)?"cold":"soft");
             e->record_verb(SCRIPT_CMD_RESET, args);
         } else {
-            e->record_key(static_cast<unsigned int>(key), event->nativeScanCode(), true);
+            e->record_key(static_cast<unsigned int>(key), host_key_identity(event), true);
         }
     }
 }
@@ -1493,8 +1663,8 @@ void MainWindow::keyReleaseEvent( QKeyEvent *event )
     } else {
         //qDebug() << "Key released:" << event->nativeScanCode() << event->nativeVirtualKey() << event->key();
         //The physical key comes up as what it went down as, whatever Qt calls it now
-        const int key = e->host_key(host_layout_key(event), event->nativeScanCode(), event->modifiers(), false);
-        e->record_key(static_cast<unsigned int>(key), event->nativeScanCode(), false);
+        const int key = e->host_key(host_layout_key(event), host_key_identity(event), event->modifiers(), false);
+        e->record_key(static_cast<unsigned int>(key), host_key_identity(event), false);
     }
 }
 
@@ -2350,6 +2520,7 @@ void MainWindow::closeEvent (QCloseEvent *event)
 
     fdds_found = 0; // to prevent crashing on buttons update
     hdds_found = 0;
+    sds_found = 0;
 
     // The timers must not fire once the emulator is gone
     if (fdd_timer != nullptr) fdd_timer->stop();
@@ -2454,6 +2625,8 @@ void MainWindow::fdd_open(unsigned int n)
             emulator::Result res = emulator::Result::ok();
             e->invoke([&]() { res = fdds[n]->load_image(file_name.toStdString()); });
             if (!res) {
+                //The drive keeps the disk it had: the menu and the button show it again
+                fdd_show(n);
                 QMessageBox::critical(this, tr("Error"), translateResultMessage(res.message));
             } else {
                 e->record_command(fdds[n]->name, "load", format_script_arg(fi.absoluteFilePath().toStdString()));
@@ -2588,6 +2761,106 @@ void MainWindow::hdd_wp(unsigned int n)
     e->invoke([&]() { hdds[n]->send_command("protect", on?"1":"0"); });
     e->record_command(hdds[n]->name, "protect", on?"1":"0");
     disk_changed(hdds[n]);
+}
+
+//The button and the menu of a card socket from the state of its device
+void MainWindow::sd_show(unsigned int n)
+{
+    ComputerDevice * d = sds[n];
+    const bool attached = device_flag(d, "attached");
+    const QString path = QDir::toNativeSeparators(QString::fromStdString(device_text(d, "path")));
+    sd_menu[n]->actions().at(0)->setText(attached ? path : MainWindow::tr("<No card>"));
+    sd_menu[n]->actions().at(0)->setIcon(QIcon(attached ? ":/icons/sdcard" : ":/icons/sdcard_none"));
+    sd_button[n]->setIcon(QIcon(attached ? ":/icons/sdcard" : ":/icons/sdcard_none"));
+    sd_button[n]->setProperty("card_icon", QString(attached ? ":/icons/sdcard" : ":/icons/sdcard_none"));
+    //The way the machine writes belongs to the socket: it holds for the next card too
+    sd_menu[n]->actions().at(3)->setChecked(!device_flag(d, "protected"));
+    sd_menu[n]->actions().at(4)->setEnabled(attached);
+    const QString title = drive_title(d, MainWindow::tr("microSD card"));
+    sd_button[n]->setToolTip(attached ? title + ": " + path : title);
+}
+
+//Files the machine has written into the card's memory, not into the folder.
+//Read where the device lives: they change while the machine runs
+unsigned int MainWindow::sd_files(unsigned int n)
+{
+    unsigned int files = 0;
+    e->invoke([&]() {
+        DeviceFieldValue v;
+        if (sds[n]->get_field("files", 0, 0, v) && !v.values.empty()) files = v.values[0];
+    });
+    return files;
+}
+
+//Another card, or none: the files in the memory of this one are lost
+bool MainWindow::sd_files_may_go(unsigned int n)
+{
+    const unsigned int files = sd_files(n);
+    if (files == 0) return true;
+    return QMessageBox::question(this, MainWindow::tr("microSD card"),
+        MainWindow::tr("The machine has written %1 file(s) into the card's memory, not into the folder. They will be lost. Continue?").arg(files))
+        == QMessageBox::Yes;
+}
+
+void MainWindow::sd_open(unsigned int n)
+{
+    const std::string now = device_text(sds[n], "path");
+    const QString start = now.empty() ? last_path : QString::fromStdString(now);
+    const QString dir = QFileDialog::getExistingDirectory(this, MainWindow::tr("Choose the folder of the microSD card"), start);
+    if (dir.isEmpty() || !sd_files_may_go(n)) return;
+    const std::string arg = format_script_arg(QFileInfo(dir).absoluteFilePath().toStdString());
+    emulator::Result res = emulator::Result::ok();
+    e->invoke([&]() { res = sds[n]->send_command("load", arg); });
+    if (!res)
+        QMessageBox::critical(this, tr("Error"), translateResultMessage(res.message));
+    else {
+        e->record_command(sds[n]->name, "load", arg);
+        disk_changed(sds[n]);
+    }
+    sd_show(n);
+}
+
+void MainWindow::sd_eject(unsigned int n)
+{
+    if (!sd_files_may_go(n)) return;
+    e->invoke([&]() { sds[n]->send_command("eject", ""); });
+    e->record_command(sds[n]->name, "eject", "");
+    disk_changed(sds[n]);
+    sd_show(n);
+}
+
+//Writing into the folder is the socket's protection taken off. What the
+//machine has written into the card's memory so far may go there first
+void MainWindow::sd_write(unsigned int n)
+{
+    const bool on = sd_menu[n]->actions().at(3)->isChecked();
+    if (on) {
+        const unsigned int files = sd_files(n);
+        if (files > 0) {
+            const QMessageBox::StandardButton reply = QMessageBox::question(this, MainWindow::tr("microSD card"),
+                MainWindow::tr("The machine has written %1 file(s) into the card's memory. Write them into the folder too?").arg(files),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+            if (reply == QMessageBox::Cancel) {
+                sd_show(n);
+                return;
+            }
+            if (reply == QMessageBox::Yes) {
+                e->invoke([&]() { sds[n]->send_command("flush", ""); });
+                e->record_command(sds[n]->name, "flush", "");
+            }
+        }
+    }
+    e->invoke([&]() { sds[n]->send_command("protect", on ? "0" : "1"); });
+    e->record_command(sds[n]->name, "protect", on ? "0" : "1");
+    disk_changed(sds[n]);
+    sd_show(n);
+}
+
+void MainWindow::sd_default(unsigned int n)
+{
+    if (!sd_files_may_go(n)) return;
+    e->restore_default_disk(sds[n]);
+    sd_show(n);
 }
 
 void MainWindow::fdd_write(unsigned int n)
@@ -2773,6 +3046,12 @@ void MainWindow::update_fdds()
             hdd_button[i]->setIcon(QIcon(icon));
             hdd_button[i]->setProperty("led_icon", QString(icon));
         }
+    }
+    //A card socket has no lamp, but a script or an MCP client may change its card
+    for (unsigned int i = 0; i < sds_found; i++)
+    {
+        const char * icon = device_flag(sds[i], "attached") ? ":/icons/sdcard" : ":/icons/sdcard_none";
+        if (sd_button[i]->property("card_icon").toString() != icon) sd_show(i);
     }
 }
 
@@ -3331,6 +3610,22 @@ void MainWindow::rec_tick()
             }
             rec_cmdline = false;
             rec_stop_all();
+            //The script took the host's Caps Lock away from the machine (its
+            //state at a reset); a script that ends without EXIT - a launch of
+            //a program, a demo - leaves the machine to the user, who gets it back
+            use_host_lock_keys(true);
+            //A command of the launch that failed (a disk image the drive does
+            //not take) means the program did not start, while the machine
+            //runs on with whatever it has. The box comes after this tick: its
+            //event loop would run the timer under it
+            if (launch_running) {
+                launch_running = false;
+                const QString error = translateResultMessage(s->get_first_error());
+                if (!error.isEmpty())
+                    QTimer::singleShot(0, this, [this, error]() {
+                        QMessageBox::warning(this, tr("Error"), tr("The program was not started: %1").arg(error));
+                    });
+            }
         }
     }
 

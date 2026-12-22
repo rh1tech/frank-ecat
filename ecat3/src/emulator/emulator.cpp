@@ -101,6 +101,16 @@
 #include "emulator/devices/specific/uknc_hdd.h"
 #include "emulator/devices/specific/uknc_ram_timing.h"
 #include "emulator/devices/specific/smk512.h"
+#if !(defined(ECAT_EMBEDDED) && defined(ECAT_SINGLE_THREAD))  //32 MB of its own: not in the firmware
+#include "emulator/devices/specific/azbk.h"
+#include "emulator/devices/specific/azbk_vga.h"
+#include "emulator/devices/specific/azbk_display.h"
+#include "emulator/devices/specific/azbk_sound.h"
+#include "emulator/devices/specific/azbk_disk.h"
+#include "emulator/devices/specific/azbk_sdcard.h"
+#endif
+#include "emulator/host_dir.h"
+#include "emulator/devices/common/hdd_unit.h"
 #include "emulator/devices/specific/a16m.h"
 #include "emulator/devices/specific/uknc_timer.h"
 #include "emulator/devices/specific/uknc_keyboard.h"
@@ -161,6 +171,13 @@ Emulator::Emulator(std::string work_path, std::string data_path, std::string sof
     , m_script_state(SCRIPT_NONE)
     , settings(ini_file)
 {
+    //"<root>/computers/" -> "<root>/launch/", "/computers/" of the web
+    //build -> "/launch/"
+    std::string root = work_path;
+    while (!root.empty() && (root[root.size() - 1] == '/' || root[root.size() - 1] == '\\')) root.erase(root.size() - 1);
+    const size_t slash = root.find_last_of("/\\");
+    root = (slash == std::string::npos) ? std::string() : root.substr(0, slash + 1);
+    platforms_path = root + "launch/";
 
     // connect(this, &Emulator::finished, this, &Emulator::stop_emulation, Qt::DirectConnection);
 
@@ -598,7 +615,8 @@ std::vector<ComputerDevice*> Emulator::disk_devices()
     if (dm == nullptr) return r;
     for (unsigned int i = 0; i < dm->device_count; i++) {
         ComputerDevice * dev = dm->get_device(i)->device.get();
-        if (dev->device_class == "fdd" || dev->device_class == "hdd") r.push_back(dev);
+        //A card socket holds a folder of the host (the microSD card of the AZBK)
+        if (dev->device_class == "fdd" || dev->device_class == "hdd" || dev->device_class == "sdcard") r.push_back(dev);
     }
     return r;
 }
@@ -638,8 +656,8 @@ DiskChoice Emulator::disk_state(ComputerDevice * dev)
 {
     DiskChoice c;
     DeviceFieldValue v;
-    //A floppy drive keeps the bare name in "file" and the whole one in "path";
-    //the hard disks keep the whole one in "file"
+    //A floppy drive and hdd-unit keep the bare name in "file" and the whole one
+    //in "path"; the other hard disks keep the whole one in "file"
     bool loaded = false;
     if (dev->get_field("loaded", 0, 0, v) || dev->get_field("attached", 0, 0, v))
         loaded = !v.values.empty() && v.values[0] != 0;
@@ -667,6 +685,14 @@ std::string Emulator::disk_path(const std::string &file)
 {
     std::string path = find_file_location(&sd, is_absolute_path(file) ? file : root_path() + file);
     if (path.empty() && !is_absolute_path(file)) path = find_file_location(&sd, file);
+#if !(defined(ECAT_EMBEDDED) && defined(ECAT_SINGLE_THREAD))
+    //The folder of a card socket
+    if (path.empty()) {
+        const std::string dir = is_absolute_path(file) ? file : root_path() + file;
+        HostDirEntry e;
+        if (host_stat(dir, e) && e.dir && !e.link) path = dir;
+    }
+#endif
     return path;
 }
 
@@ -872,6 +898,59 @@ void Emulator::invoke(const std::function<void()> &fn)
     if (call.failed) throw std::runtime_error(call.error);
 }
 
+void Emulator::while_held(const std::function<void()> &fn)
+{
+    std::atomic<bool> held(false);
+    std::atomic<bool> released(false);
+    //What the emulation thread runs: it stays in the call until let go
+    const std::function<void()> hold = [&held, &released]() {
+        held = true;
+        unsigned int spins = 0;
+        while (!released)
+        {
+            if (++spins < 5000) compat_yield(); else compat_sleep_ms(1);
+        }
+    };
+    PendingCall call(&hold);
+    bool queued = false;
+    {
+        compat_lock_guard lock(m_calls_mutex);
+        if (m_calls_open && !(m_calls_thread == compat_this_thread_id()))
+        {
+            m_calls.push_back(&call);
+            m_calls_pending = true;
+            queued = true;
+        }
+    }
+
+    if (!queued)
+    {
+        fn();
+        return;
+    }
+
+    unsigned int spins = 0;
+    while (!held)
+    {
+        if (++spins < 5000) compat_yield(); else compat_sleep_ms(1);
+    }
+    std::string error;
+    bool failed = false;
+    try {
+        fn();
+    } catch (const std::exception &ex) {
+        failed = true;
+        error = ex.what();
+    }
+    released = true;
+    spins = 0;
+    while (!call.done)
+    {
+        if (++spins < 5000) compat_yield(); else compat_sleep_ms(1);
+    }
+    if (failed) throw std::runtime_error(error);
+}
+
 void Emulator::run_pending_calls()
 {
     std::vector<PendingCall*> calls;
@@ -937,6 +1016,20 @@ emulator::Result Emulator::load_script(const std::string &file_name)
     //Devices look up files next to the script first, so that a script and the
     //images it uses can live in one directory
     sd.script_path = s->get_path();
+    //The buffer no longer holds the demo of an extension: a change of machine
+    //keeps it (build_machine())
+    m_embedded_loaded = false;
+    return emulator::Result::ok();
+}
+
+emulator::Result Emulator::load_script_text(const std::string &text, const std::string &file_name)
+{
+    ScriptEngine * s = script_engine();
+
+    emulator::Result res = s->load_text(text, file_name);
+    if (!res) return res;
+    sd.script_path = s->get_path();
+    m_embedded_loaded = false;
     return emulator::Result::ok();
 }
 
@@ -1069,6 +1162,11 @@ bool Emulator::script_exit_requested() const
 int Emulator::script_exit_code() const
 {
     return script?script->get_exit_code():0;
+}
+
+std::string Emulator::script_error() const
+{
+    return script ? script->get_first_error() : std::string();
 }
 
 //What the emulation thread does before its first slice: the clock domains, the
@@ -1577,12 +1675,20 @@ void Emulator::debug_run(bool breakpoints)
     m_stepping = false;
     for (CPU * c : dm->get_cpus()) {
         c->break_hit = BREAK_NONE;
+        c->clear_caught();
         if (!breakpoints) c->clear_temp_break();
-        c->m_debug = (breakpoints && (!c->get_breakpoints().empty() || c->has_temp_break()))
-                     ? DEBUG_BRAKES : DEBUG_OFF;
+        c->m_debug = (breakpoints && c->has_stops()) ? DEBUG_BRAKES : DEBUG_OFF;
     }
     m_debug_paused = false;
     debug_notify(nullptr, DSTOP_NONE);
+}
+
+bool Emulator::debug_has_stops() const
+{
+    if (dm == nullptr) return false;
+    for (CPU * c : dm->get_cpus())
+        if (c->has_stops()) return true;
+    return false;
 }
 
 void Emulator::debug_step(CPU * c, unsigned int count)
@@ -1590,6 +1696,7 @@ void Emulator::debug_step(CPU * c, unsigned int count)
     if (c == nullptr || count == 0 || dm == nullptr) return;
     for (CPU * o : dm->get_cpus()) {
         o->break_hit = BREAK_NONE;
+        o->clear_caught();
         o->clear_temp_break();
     }
     m_debug_paused = true;
@@ -1648,7 +1755,8 @@ void Emulator::debug_run_to(CPU * c, unsigned int address)
 //mode they ran in
 void Emulator::debug_break(CPU * c)
 {
-    const int reason = (c->break_hit == BREAK_TEMP) ? DSTOP_TEMP : DSTOP_BREAKPOINT;
+    const int reason = (c->break_hit == BREAK_TEMP) ? DSTOP_TEMP
+                     : (c->break_hit == BREAK_TRAP) ? DSTOP_TRAP : DSTOP_BREAKPOINT;
     for (CPU * o : dm->get_cpus()) {
         if (o->m_debug == DEBUG_STOPPED && o->break_hit != BREAK_NONE) o->m_debug = DEBUG_BRAKES;
         o->break_hit = BREAK_NONE;
@@ -2905,6 +3013,37 @@ void Emulator::set_sound_latency(unsigned int ms)
         }
 }
 
+void Emulator::set_sound_rate(unsigned int hz)
+{
+    if (!loaded || dm == nullptr) return;
+    //Reopens the audio device on this thread, the one load_config() opened it
+    //on, with the machine held still: a Web Audio context can be made only on
+    //the page's main thread, and miniaudio wants a device on Windows closed
+    //where it was opened (COM)
+    while_held([this, hz]() {
+        for (GenericSound * sound : audio_devices()) sound->set_sample_rate(hz);
+    });
+}
+
+void Emulator::set_sound_filter(unsigned int hz)
+{
+    if (!loaded || dm == nullptr) return;
+    invoke([this, hz]() {
+        for (GenericSound * sound : audio_devices()) sound->set_filter(hz);
+    });
+}
+
+std::vector<GenericSound*> Emulator::audio_devices()
+{
+    std::vector<GenericSound*> out = sound_outputs();
+    if (dm == nullptr) return out;
+    for (ComputerDevice * d : dm->find_devices_by_class("tape")) {
+        TapeRecorder * tape = dynamic_cast<TapeRecorder*>(d);
+        if (tape != nullptr && tape->own_sound() != nullptr) out.push_back(tape->own_sound());
+    }
+    return out;
+}
+
 Emulator::~Emulator()
 {
     stop_video_recording();
@@ -3124,6 +3263,15 @@ void register_all_devices(DeviceManager * dm)
     dm->register_device("uknc-ram-timing", create_uknc_ram_timing);
     dm->register_device("uknc-hdd", create_uknc_hdd);
     dm->register_device("smk512", create_smk512);
+#if !(defined(ECAT_EMBEDDED) && defined(ECAT_SINGLE_THREAD))
+    dm->register_device("azbk", create_azbk);
+    dm->register_device("azbk-vga", create_azbk_vga);
+    dm->register_device("azbk-display", create_azbk_display);
+    dm->register_device("azbk-sound", create_azbk_sound);
+    dm->register_device("azbk-disk", create_azbk_disk);
+    dm->register_device("azbk-sdcard", create_azbk_sdcard);
+#endif
+    dm->register_device("hdd-unit", create_hdd_unit);
     dm->register_device("a16m", create_a16m);
     dm->register_device("uknc-timer", create_uknc_timer);
     dm->register_device("uknc-keyboard", create_uknc_keyboard);

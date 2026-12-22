@@ -274,6 +274,11 @@ private:
     void keyboard(unsigned int counter);
     void strobe_first();
 
+#ifdef ECAT_EMBEDDED
+    bool m_quiet = false;               // no key, sound or byte under way (set by clock())
+    unsigned int m_edge = 0;            // m_pos of the line's next edge
+#endif
+
     unsigned int m_received = 0;
     unsigned int m_sent = 0;
     unsigned int m_overruns = 0;
@@ -290,9 +295,18 @@ private:
 
 public:
 #ifdef ECAT_EMBEDDED
-    //A port read sees the terminal's own logic as of the last batch, at most
-    //ECAT_BATCH_MAX cycles of its processor ago, not brought up to date first
-    bool timeless_access() const override { return true; }
+    //Every port access is preceded by a clock() of what is owed: the firmware
+    //builds the raster itself, watching the beam (flags 0-2) and loading the
+    //memory's address between the lines. Seen a batch late, a third of a line,
+    //it missed most of them
+    //clock() for a processor that clocks only this: between the edges of a line
+    //(the blanking's end, the line's), with nothing timed under way, only the
+    //beam moves
+    void tick(unsigned int n)
+    {
+        if (m_quiet && m_pos + n < m_edge) m_pos += n;
+        else clock(n);
+    }
     bool batch_safe() const override { return true; }   //checked: see DeviceManager::batch_ok()
 #endif
     IE15IO(InterfaceManager *im, EmulatorConfigDevice *cd);

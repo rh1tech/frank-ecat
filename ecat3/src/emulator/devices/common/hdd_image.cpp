@@ -39,7 +39,7 @@ static std::FILE * open_file(const std::string &file_name, bool for_write)
 #endif
 }
 
-bool HddImage::open(const std::string &file_name, std::string &error)
+bool HddImage::open(const std::string &file_name, std::string &error, bool read_only_wanted)
 {
     close();
 
@@ -62,8 +62,8 @@ bool HddImage::open(const std::string &file_name, std::string &error)
         }
     }
 
-    bool read_only = false;
-    std::FILE * f = open_file(file_name, true);
+    bool read_only = read_only_wanted;
+    std::FILE * f = read_only ? nullptr : open_file(file_name, true);
     if (f == nullptr) {
         read_only = true;
         f = open_file(file_name, false);
@@ -106,6 +106,21 @@ void HddImage::close_locked()
     m_file_size = 0;
     m_fill = 0;
     m_overlay.clear();
+}
+
+bool HddImage::open_source(std::unique_ptr<HddSource> source, const std::string &name)
+{
+    close();
+    if (!source || source->size() == 0) return false;
+    const uint64_t size = source->size();
+    compat_lock_guard lock(m_mutex);
+    close_locked();
+    m_source = std::move(source);
+    m_file_name = name;
+    m_file_size = size;
+    m_size = (size + SECTOR_SIZE - 1) / SECTOR_SIZE * SECTOR_SIZE;
+    m_read_only = true;
+    return true;
 }
 
 void HddImage::close()
