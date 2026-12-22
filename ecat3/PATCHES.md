@@ -4,7 +4,7 @@ Everything frank-ecat changes in this tree, file by file. A change either sits b
 `ECAT_EMBEDDED` (defined by the RP2350 firmware build and by the `ECAT_EMBEDDED_CHECK`
 console build), or is neutral without it: with `ECAT_EMBEDDED` undefined the code
 compiles to exactly what upstream does (the console build passes the whole suite,
-328/328, see the top-level README).
+371/371, see the top-level README).
 
 ## Core
 
@@ -16,7 +16,7 @@ compiles to exactly what upstream does (the console build passes the whole suite
 | `src/emulator/core.cpp` (`GenericDisplay::validate`) | Surface width check by `sizeof(ecat_pixel_t)`. |
 | `src/emulator/emulator.cpp` (`timer_proc`), `core.h`, `core.cpp` (`DeviceManager`, `MemoryMapper`), `script/script_engine.*` (`next_wake`) | With `ECAT_EMBEDDED`, one processor: the devices are clocked once a batch of instructions (up to `ECAT_BATCH_MAX` = 32 cycles, ending at the next `clocks_to_event()` and at the script's next action), and an access to any device but memory and the address decoders (`timeless_access()`) clocks them first. Only when every clocked device of the machine declares `batch_safe()` (checked so far: the Агат displays, `Speaker`, ЯЗС, both Агат FDCs, `TapeRecorder`, ВИ53, ВГ75 - which ends a batch at its next line or row through `clocks_to_batch_event()`, converted by the device's divider, its DMA cycles holding the processor within the batch; known difference: `work-rk86-vg75` counts 42111 turns of a loop in a second, not 42110); otherwise every instruction, as upstream. |
 | `src/emulator/emulator.*` (`set_parallel()`, `run_partition()`, `parallel_core1_step()`), `core.*` (`Interface::change`, `ecat_cross_*`, `ComputerDevice::m_core`, `DeviceManager` per-domain batches) | With `ECAT_EMBEDDED`: the processors named (a terminal's) run on the second core. Each slice is run as quanta of 100 us both cores finish before either goes on; a line changed on one core for a device of the other is queued and handed over at the next quantum; each core clocks its own domains' devices. Multi-processor machines batch per domain (`batch_safe()` checked for every ДВК device; the ПРТ line clock and the MX disk report their events). |
-| `src/emulator/devices/cpu/ie15.*` | With `ECAT_EMBEDDED`: the program ROM read in place, the ports resolved once, and `execute_batched()` running a quantum's port-separated batches without returning. The ИЕ15's logic answers port reads as of the last batch (`timeless_access()`). |
+| `src/emulator/devices/cpu/ie15.*` | With `ECAT_EMBEDDED`: the program ROM read in place, the ports resolved once, and `execute_batched()` running a quantum's port-separated batches without returning. The ИЕ15's logic is brought up to date before every port access: its firmware races the beam. |
 | `src/emulator/core.h` (`MemoryMapper::read_fast()` and the word ones) | With `ECAT_EMBEDDED`: the processors' memory accesses inline where the page is plain RAM or ROM. |
 | `src/emulator/devices/common/dl11.*` | With `ECAT_EMBEDDED`: a status poll does not bring the devices up to date (the DL11 ends batches at its own events, and its RBUF read and writes do bring them up to date). Known difference: `work-dvk3-panel-halt` logs the PC of an `INC R0 / BR .-2` loop in the other of its two instructions (a character typed at the console reaches the program a few cycles later). |
 | `src/emulator/devices/cpu/k1801vm1.*`, `pdp11core.cpp` | With `ECAT_EMBEDDED`: the word accesses and the bus cycle inline; no interrupt poll when no request line is up. Built at -O3 (cmake/ecat_core.cmake). |
@@ -57,6 +57,7 @@ compiles to exactly what upstream does (the console build passes the whole suite
 | `src/emulator/devices/specific/agat_7_display.*`, `agat_9_display.*` (render) | A line's 16 colours from a table built once a line. With `ECAT_EMBEDDED`: a line drawn from the same bytes, mode, bank, page, palette and blink phase is not drawn again (every line once a second regardless). |
 | `src/emulator/devices/common/fdd.cpp` (`FDD::load_config`) | A disk image named by the configuration but not found leaves the drive empty with `ECAT_EMBEDDED`, as in the WASM build (the library is on a card that may not carry it). |
 | `src/emulator/devices/common/tape.cpp` (`TapeRecorder::load_config`) | The same for a tape image named by the configuration: with `ECAT_EMBEDDED` the recorder starts empty. |
+| `src/emulator/emulator.cpp`, `script/script_engine.cpp` | In the firmware (`ECAT_EMBEDDED` and `ECAT_SINGLE_THREAD`): no AZBK devices, no `PLATFORM` command, no folder as a card. |
 
 ## Displays (written in `ecat_pixel_t`, neutral upstream)
 

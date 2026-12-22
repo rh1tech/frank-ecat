@@ -5,7 +5,9 @@
 
 #include <iostream>
 #include <fstream>
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <set>
 
 #include "dsk_tools/dsk_tools.h"
@@ -13,6 +15,36 @@
 #include "fs_cpm.h"
 
 namespace dsk_tools {
+
+    static int extent_number(const CPM_DIR_ENTRY & de)
+    {
+        return de.XH * 32 + de.XL;
+    }
+
+    // Whether the directory entries of a file already hold this extent
+    static bool has_extent(const UniversalFile & f, const int extent)
+    {
+        for (size_t i = 0; i < f.metadata.size() / sizeof(CPM_DIR_ENTRY); i++)
+            if (extent_number(*reinterpret_cast<const CPM_DIR_ENTRY *>(f.metadata.data() + i * sizeof(CPM_DIR_ENTRY))) == extent)
+                return true;
+        return false;
+    }
+
+    // Block number in slot idx of an entry: 16 bytes on a disk of up to 256 blocks, 8 little endian
+    // words on a larger one. 0 is an empty slot (block 0 holds the directory); 0xE5 is not a filler
+    // but block 229, which a file on a larger disk may well have
+    static unsigned block_number(const CPM_DIR_ENTRY & de, const bool wide, const int idx)
+    {
+        return wide ? static_cast<unsigned>(de.AL[idx * 2] | (de.AL[idx * 2 + 1] << 8)) : de.AL[idx];
+    }
+
+    // 128 byte records an entry holds. An entry spans EXM+1 logical extents of 128 records each; its
+    // extent number is that of the last one, so its low bits (XL & EXM) count the full logical
+    // extents before it, and RC the records in it
+    static int entry_records(const CPM_DIR_ENTRY & de, const uint8_t exm)
+    {
+        return (de.XL & exm) * 128 + de.RC;
+    }
 
     // Directory slots of CP/M 3 that are not files and hold no block numbers: a password (0x1F),
     // the directory label (0x20) and date stamps (0x21, SFCB)
@@ -139,13 +171,15 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
 
     std::string fsCPM::make_file_name(CPM_DIR_ENTRY & di) const
     {
+        // Some programs pad a name with zero bytes instead of spaces; an attribute bit
+        // (E[0..2]) may be set on such a byte too. They are left out either way.
         std::string name, ext;
         if (m_charmap.charmap) {
-            for (const unsigned char i : di.F) name += (*m_charmap.charmap)[i];
-            for (const unsigned char i : di.E) ext += (*m_charmap.charmap)[i];
+            for (const unsigned char i : di.F) if (i & 0x7F) name += (*m_charmap.charmap)[i];
+            for (const unsigned char i : di.E) if (i & 0x7F) ext += (*m_charmap.charmap)[i];
         } else {
-            for (const unsigned char i : di.F) i ? name += static_cast<char>(i & 0x7F) : "";
-            for (const unsigned char i : di.E) i ? ext += static_cast<char>(i & 0x7F) : "";
+            for (const unsigned char i : di.F) if (i & 0x7F) name += static_cast<char>(i & 0x7F);
+            for (const unsigned char i : di.E) if (i & 0x7F) ext += static_cast<char>(i & 0x7F);
         }
         ext = trim(ext);
         return trim(name) + ((!ext.empty())?("."+ext):"");
@@ -234,8 +268,9 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
             const int sectors = image->get_sectors();
             const int BLS = 1 << (DPB.BSH + 7);
             const int spb = BLS / image->get_sector_size();
-            const int index_shift = DPB.OFF * sectors;
             const int heads = image->get_heads();
+            const int index_shift = DPB.OFF * sectors * heads;  // system tracks are cylinders, both sides
+            const bool wide = DPB.DSM >= 256;
 
             result += "\n";
             bool any_bad = false;
@@ -249,8 +284,9 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
                 unsigned file_offset = 0;
                 for (size_t i = 0; i < f.metadata.size() / sizeof(CPM_DIR_ENTRY); i++) {
                     const auto de = reinterpret_cast<const CPM_DIR_ENTRY *>(f.metadata.data() + i * sizeof(CPM_DIR_ENTRY));
-                    for (const unsigned char AL : de->AL) {
-                        if (AL != 0 && AL != 0xE5) {
+                    for (int idx = 0; idx < (wide ? 8 : 16); idx++) {
+                        const unsigned AL = block_number(*de, wide, idx);
+                        if (AL != 0 && AL <= DPB.DSM) {
                             for (int k = 0; k < spb; k++) {
                                 const int sector_index = AL * spb + k + index_shift;
                                 unsigned head, track;
@@ -316,17 +352,19 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
 
         const int heads = image->get_heads();
         const int sectors = image->get_sectors();
-        const int index_shift = DPB.OFF * sectors;
+        const int index_shift = DPB.OFF * sectors * heads;     // system tracks are cylinders, both sides
+        const bool wide = DPB.DSM >= 256;
 
         int file_size = 0;
         std::string list;
         for (int i=0; i < fd.metadata.size() / sizeof(CPM_DIR_ENTRY); i++) {
             list += "{$EXTENT}: " +  std::to_string(i) + "\n";
             std::memcpy(&dir_entry, fd.metadata.data() + i*sizeof(CPM_DIR_ENTRY), sizeof(CPM_DIR_ENTRY));
-            file_size += dir_entry.RC*128;
+            file_size += entry_records(dir_entry, DPB.EXM) * 128;
 
-            for (const unsigned char AL : dir_entry.AL) {
-                if (AL != 0 && AL != 0xE5)  {
+            for (int idx = 0; idx < (wide ? 8 : 16); idx++) {
+                const unsigned AL = block_number(dir_entry, wide, idx);
+                if (AL != 0)  {
                     list += "    {$CPM_BLOCK}: " + std::to_string(AL);
                     list += ", {$CPM_SECTORS} ";
                     list += heads==1 ? "(T:S)" : "(H:T:S)";
@@ -361,14 +399,14 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
         return result;
     }
 
-    void fsCPM::load_file(const BYTES & dir_records, BYTES & out) const
+    Result fsCPM::load_file(const BYTES & dir_records, BYTES & out) const
     {
         out.clear();
         int file_size = 0;
         for (int i=0; i<dir_records.size() / sizeof(CPM_DIR_ENTRY); i++) {
             const auto dir_entry = reinterpret_cast<const CPM_DIR_ENTRY *>(dir_records.data() + i*sizeof(CPM_DIR_ENTRY));
 
-            file_size += dir_entry->RC*128;
+            file_size += entry_records(*dir_entry, DPB.EXM) * 128;
 
             const int sector_size = image->get_sector_size();
             const int BLS = 1 << (DPB.BSH + 7);                 // Block size
@@ -377,12 +415,12 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
             const int sectors = image->get_sectors();
             const int index_shift = DPB.OFF * sectors * image->get_heads();
 
-            unsigned al_ind = 0;
-            while (al_ind < 16) {
-                const uint16_t AL = DPB.DSM<256 ? dir_entry->AL[al_ind] : dir_entry->AL[al_ind] + (dir_entry->AL[al_ind+1] << 8);
-                al_ind += DPB.DSM<256 ? 1 : 2;
-                if (AL != 0 && AL != 0xE5 && AL != 0xE5E5)  {
-                    // std::cout << AL << std::endl;
+            const bool wide = DPB.DSM >= 256;
+            for (int idx = 0; idx < (wide ? 8 : 16); idx++) {
+                const unsigned AL = block_number(*dir_entry, wide, idx);
+                if (AL != 0)  {
+                    // A damaged entry (or a wrong geometry) may point past the disk
+                    if (AL > DPB.DSM) return Result::error(ErrorCode::ReadError);
                     for (int k=0; k<spb; k++) {
                         const int sector_index = AL*spb + k + index_shift;
                         int head, track;
@@ -395,12 +433,14 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
                         }
                         const int sector = translate_sector(sector_index % sectors);
                         const auto p = image->get_sector_data(head, track, sector);
+                        if (!p) return Result::error(ErrorCode::ReadError);
                         out.insert(out.end(), p, p + sector_size);
                     }
                 }
             }
         }
         out.resize(file_size);
+        return Result::ok();
     }
 
     std::vector<std::string> fsCPM::get_save_file_formats()
@@ -416,8 +456,7 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
     Result fsCPM::get_file(const UniversalFile & uf, const std::string & format, BYTES & data) const
     {
         data.clear();
-        load_file(uf.metadata, data);
-        return Result::ok();
+        return load_file(uf.metadata, data);
     }
 
     Result fsCPM::dir(std::vector<dsk_tools::UniversalFile> & files, bool show_deleted)
@@ -440,8 +479,9 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
 
         const std::set<std::string> txts = {".txt", ".doc", ".pas", ".asm", ".cmd", ".hlp", ".src", ".me"};
 
-        std::string prev_name;
-        uint8_t prev_st;
+        // The extents of a file are found by user and name wherever they lie: put_file takes
+        // the first free entries, those of deleted files included, so they need not be adjacent
+        std::map<std::pair<uint8_t, std::string>, size_t> file_index;
 
         // Always scan the full directory (DRM+1 entries) — CP/M has no end marker.
         for (int i = 0; i < catalog_size; i++) {
@@ -460,7 +500,7 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
                 f.is_dir = false;
                 f.is_deleted = true;
                 f.name = make_file_name(*catalog[i]);
-                f.size = catalog[i]->RC * 128;
+                f.size = entry_records(*catalog[i], DPB.EXM) * 128;
                 f.is_protected = (catalog[i]->E[0] & 0x80) != 0;
                 f.type_label = "";
                 f.type_label += (catalog[i]->E[1] & 0x80) ? "S" : "";
@@ -485,17 +525,19 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
             if (is_cpm3_service_entry(ST)) continue;
 
             std::string file_name = make_file_name(*catalog[i]);
-            const int extent = catalog[i]->XH*32 + catalog[i]->XL;
-            if (extent == 0 || prev_name != file_name || prev_st != ST ) {
-                prev_name = file_name;
-                prev_st = ST;
-
+            const int extent = extent_number(*catalog[i]);
+            const auto key = std::make_pair(ST, file_name);
+            auto owner = file_index.find(key);
+            // The same extent once more: another file of that name (a damaged directory)
+            if (owner != file_index.end() && has_extent(files.at(owner->second), extent))
+                owner = file_index.end();
+            if (owner == file_index.end()) {
                 UniversalFile f{};
                 f.fs = get_fs();
                 f.is_dir = false;
                 f.is_deleted = false;
                 f.name = file_name;
-                f.size = catalog[i]->RC * 128;
+                f.size = entry_records(*catalog[i], DPB.EXM) * 128;
 
                 f.is_protected = (catalog[i]->E[0] & 0x80) != 0;
                 f.type_label = "";
@@ -516,13 +558,26 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
                 std::memcpy(f.metadata.data(), catalog[i], sizeof(CPM_DIR_ENTRY));
 
                 files.push_back(f);
+                file_index[key] = files.size() - 1;
             } else {
-                UniversalFile * f = &(files.at(files.size()-1));
-                f->size += catalog[i]->RC * 128;
+                UniversalFile * f = &(files.at(owner->second));
+                f->size += entry_records(*catalog[i], DPB.EXM) * 128;
                 size_t old_size = f->metadata.size();
                 f->metadata.resize(old_size + sizeof(CPM_DIR_ENTRY));
                 std::memcpy(f->metadata.data() + old_size, catalog[i], sizeof(CPM_DIR_ENTRY));
             }
+        }
+
+        // load_file() reads the extents in the order of the entries
+        for (auto & f : files) {
+            const size_t count = f.metadata.size() / sizeof(CPM_DIR_ENTRY);
+            if (f.is_deleted || count < 2) continue;
+            std::vector<CPM_DIR_ENTRY> entries(count);
+            std::memcpy(entries.data(), f.metadata.data(), count * sizeof(CPM_DIR_ENTRY));
+            std::stable_sort(entries.begin(), entries.end(), [](const CPM_DIR_ENTRY & a, const CPM_DIR_ENTRY & b) {
+                return extent_number(a) < extent_number(b);
+            });
+            std::memcpy(f.metadata.data(), entries.data(), count * sizeof(CPM_DIR_ENTRY));
         }
 
         return Result::ok();
@@ -965,12 +1020,18 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
             std::memcpy(de->F, name_F, 8);
             std::memcpy(de->E, name_E, 3);
             de->BC = 0;
-            de->XL = static_cast<uint8_t>(ext_no & 0x1F);
-            de->XH = static_cast<uint8_t>((ext_no >> 5) & 0x3F);
 
             const int records_in_ext = std::min(records_per_extent_max, records_total - records_consumed);
             const int blocks_in_ext  = std::min(blocks_per_extent_max,  blocks_needed  - blocks_consumed);
-            de->RC = static_cast<uint8_t>(records_in_ext);
+
+            // The entry spans EXM+1 logical extents of 128 records (256 records of a 2 Kb block
+            // disk below 256 blocks, EXM 1): it takes the number of the last one it fills and RC
+            // counts the records in that one, so a full entry has RC 128, not 256
+            const int last_extent = (records_in_ext > 0) ? (records_in_ext - 1) / 128 : 0;
+            const int extent = ext_no * (DPB.EXM + 1) + last_extent;
+            de->XL = static_cast<uint8_t>(extent & 0x1F);
+            de->XH = static_cast<uint8_t>((extent >> 5) & 0x3F);
+            de->RC = static_cast<uint8_t>(records_in_ext - last_extent * 128);
 
             for (int idx = 0; idx < al_entries_per_extent; idx++) {
                 const uint16_t blk = (idx < blocks_in_ext) ? alloc_blocks[blocks_consumed + idx] : 0;
@@ -1149,7 +1210,6 @@ fsCPM::fsCPM(diskImage * image, const std::string &filesystem_id, const DiskDefs
                     } else if (it->second == SectorType::DeletedFile && type == SectorType::File) {
                         it->second = type;                              // live entry wins
                     }
-                    if (h==0 && t==1 && s==4 && type!=SectorType::DeletedFile) std::cout << "!!! " << i << std::endl;
                     // System / Catalog entries are left untouched (higher priority).
                 }
             }

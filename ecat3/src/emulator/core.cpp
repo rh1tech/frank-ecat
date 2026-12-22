@@ -742,7 +742,7 @@ BusTiming::BusTiming(InterfaceManager *im, EmulatorConfigDevice *cd):
 {
 }
 
-//Times in ns, rmw_extra in half clocks of the processor. The values are read
+//Times in ns, rmw_extra and read_extra in half clocks of the processor. The values are read
 //here and not in the constructor: a device must be free of side effects there,
 //and a mistyped number has to stop the load rather than silently mean "no window"
 emulator::Result BusTiming::load_config(SystemData *sd)
@@ -756,6 +756,7 @@ emulator::Result BusTiming::load_config(SystemData *sd)
         reply.setup_rmw_ns   = read_confg_value(cd, "setup_rmw", false, (unsigned int)0);
         reply.reply_ns       = read_confg_value(cd, "reply", false, (unsigned int)0);
         reply.rmw_extra      = read_confg_value(cd, "rmw_extra", false, (unsigned int)0);
+        reply.read_extra     = read_confg_value(cd, "read_extra", false, (unsigned int)0);
         //The power-on variant: phase steps of phase_step ns each, or a variant
         //of the list phases drawn at every power-on
         m_phase_step = read_confg_value(cd, "phase_step", false, (unsigned int)0);
@@ -1314,20 +1315,66 @@ uint8_t * Memory::get_buffer()
     return buffer.empty() ? nullptr : buffer.data();
 }
 
+//The page of state_pages = 1
+static const size_t STATE_PAGE = 4096;
+
 void Memory::save_state(StateWriter &w)
 {
     ComputerDevice::save_state(w);
     //Whole, never a "changed pages" shortcut: a cold reset may fill RAM with
     //random bytes (RAM::reset with fill = random), so what is not written here
     //can differ from run to run
-    if (can_write && !buffer.empty()) w.hex("data", buffer.data(), buffer.size());
+    if (!can_write || buffer.empty()) return;
+    if (!m_state_pages) {
+        w.hex("data", buffer.data(), buffer.size());
+        return;
+    }
+    //Still the whole memory: a page left out is one of zeros, and the load
+    //clears everything before it puts the others back
+    const size_t size = buffer.size();
+    const size_t pages = (size + STATE_PAGE - 1) / STATE_PAGE;
+    std::vector<uint8_t> present((pages + 7) / 8, 0);
+    std::vector<uint8_t> packed;
+    for (size_t p = 0; p < pages; p++) {
+        const size_t from = p * STATE_PAGE;
+        const size_t len = std::min(STATE_PAGE, size - from);
+        const uint8_t * d = buffer.data() + from;
+        bool zero = true;
+        for (size_t i = 0; i < len; i++) if (d[i] != 0) { zero = false; break; }
+        if (zero) continue;
+        present[p >> 3] |= (uint8_t)(1u << (p & 7));
+        packed.insert(packed.end(), d, d + len);
+    }
+    w.hex("pages", present.data(), present.size());
+    if (!packed.empty()) w.blob("page_data", name + ".pages", packed.data(), packed.size());
 }
 
 emulator::Result Memory::load_state(const StateReader &r)
 {
     emulator::Result res = ComputerDevice::load_state(r);
     if (!res) return res;
-    if (!buffer.empty()) r.hex("data", buffer.data(), buffer.size());
+    if (buffer.empty()) return emulator::Result::ok();
+    //Either form, whatever state_pages says now: the state was written by
+    //the configuration it carries
+    const size_t size = buffer.size();
+    const size_t pages = (size + STATE_PAGE - 1) / STATE_PAGE;
+    std::vector<uint8_t> present((pages + 7) / 8, 0);
+    if (!r.hex("pages", present.data(), present.size())) {
+        r.hex("data", buffer.data(), size);
+        return emulator::Result::ok();
+    }
+    std::vector<uint8_t> packed;
+    r.blob("page_data", packed);
+    memset(buffer.data(), 0, size);
+    size_t at = 0;
+    for (size_t p = 0; p < pages; p++) {
+        if ((present[p >> 3] & (1u << (p & 7))) == 0) continue;
+        const size_t from = p * STATE_PAGE;
+        const size_t len = std::min(STATE_PAGE, size - from);
+        if (at + len > packed.size()) break;
+        memcpy(buffer.data() + from, packed.data() + at, len);
+        at += len;
+    }
     return emulator::Result::ok();
 }
 
@@ -1441,6 +1488,7 @@ emulator::Result RAM::load_config(SystemData *sd)
     if (!res) return res;
 
     set_size(parse_numeric_value(this->cd->get_parameter("size").value));
+    m_state_pages = read_confg_value(cd, "state_pages", false, false);
 
     try {
         std::string s = str_tolower(cd->get_parameter("fill").value);
@@ -1792,12 +1840,13 @@ void Port::interface_callback(MAYBE_UNUSED unsigned int callback_id, unsigned in
 
 unsigned int Port::read_register()
 {
-    if (access_on_read) {
-        i_access.change(0);
-        i_access.change(1);
-    }
-    if (!has_constant_return) return value;
-    return constant_value;
+    // As on a bus read: the strobe falls, the value is taken, the strobe rises.
+    // A flip-flop cleared by the end of the read (bit 2 of the БК 0177716) is
+    // still seen set by this read
+    if (access_on_read) i_access.change(0);
+    const unsigned int v = has_constant_return ? constant_value : value;
+    if (access_on_read) i_access.change(1);
+    return v;
 }
 
 void Port::write_register(unsigned int new_value)
@@ -1823,6 +1872,10 @@ unsigned int Port::get_value(unsigned int address)
 
 unsigned int Port::get_direct(unsigned address)
 {
+    // The debugger and LOG read bytes through the mapper: the odd address of a
+    // wide port is its high byte, as get_value() has it. The even one gives the
+    // whole value, which get_direct(0) callers (LOG port.value) rely on
+    if (size > 8 && (address & 1)) return (value >> 8) & 0xFF;
     return value;
 }
 
@@ -1958,6 +2011,9 @@ void PortAddress::reset(MAYBE_UNUSED bool cold)
 
 CPU::CPU(InterfaceManager *im, EmulatorConfigDevice *cd):
       ComputerDevice(im, cd)
+    , m_trap_hit(false)
+    , m_caught(0)
+    , m_caught_pc(0)
     , m_temp_mode(TEMP_NONE)
     , m_temp_pc(0)
     , m_temp_sp(0)
@@ -1979,6 +2035,7 @@ CPU::CPU(InterfaceManager *im, EmulatorConfigDevice *cd):
 {
     device_class = "cpu";
     m_breakpoints.reserve(MAX_BREAKPOINTS);
+    m_catches.reserve(MAX_CATCHES);
 
     try {
         clock = parse_numeric_value(this->cd->get_parameter("clock").value);
@@ -2152,6 +2209,38 @@ void CPU::clear_breakpoints()
     m_breakpoints.clear();
 }
 
+bool CPU::has_catch(unsigned int vector) const
+{
+    for (size_t i = 0; i < m_catches.size(); i++)
+        if (m_catches[i] == vector) return true;
+    return false;
+}
+
+void CPU::add_catch(unsigned int vector)
+{
+    if (!has_catch(vector) && m_catches.size() < MAX_CATCHES) m_catches.push_back(vector);
+}
+
+void CPU::remove_catch(unsigned int vector)
+{
+    for (size_t i = 0; i < m_catches.size(); i++)
+        if (m_catches[i] == vector) {
+            m_catches.erase(m_catches.begin() + i);
+            return;
+        }
+}
+
+void CPU::clear_catches()
+{
+    m_catches.clear();
+}
+
+std::string CPU::catch_name(unsigned int vector) const
+{
+    if (vector == CATCH_HALT) return "halt";
+    return (register_radix() == 8) ? oct_str(vector, 3) : hex_str(vector, 2);
+}
+
 void CPU::set_temp_break(unsigned int mode, unsigned int pc, unsigned int sp)
 {
     m_temp_mode = mode;
@@ -2260,6 +2349,10 @@ std::vector<DeviceFieldInfo> CPU::get_device_fields()
     r.push_back({"flags",       "All flags as name=value",      false});
     r.push_back({"clock",       "CPU frequency, Hz",            false});
     r.push_back({"debug",       "Debug mode of a CPU",          false});
+    if (reports_traps()) {
+        r.push_back({"caught",      "The trap the last stop on one caught: a vector, halt, or - if none", false});
+        r.push_back({"caught_pc",   "Where the program that trap interrupted goes on", false});
+    }
     r.push_back({"hold",        "Cycles taken by bus masters since reset", false});
     r.push_back({"disasm",      "Instructions starting in an address range: disasm(from, to)", true});
     return r;
@@ -2272,6 +2365,8 @@ std::vector<DeviceCommandInfo> CPU::get_device_commands()
     r.push_back({"run",         "",                 "Resumes the execution, stopping at the breakpoints if any are set"});
     r.push_back({"step",        "",                 "Executes one command"});
     r.push_back({"breakpoint",  "[address]",        "Adds a breakpoint, without an address removes them all"});
+    if (reports_traps())
+        r.push_back({"catch",   "[vector|halt]",    "Stops at the handler of a trap or an interrupt through the vector, or on the entry into the console mode; without a parameter removes them all"});
     r.push_back({"setreg",      "name, value",      "Sets a register or a flag"});
     //Carried out by the script engine, which reaches the emulator: they move
     //the whole machine, see Emulator::debug_step()
@@ -2280,7 +2375,7 @@ std::vector<DeviceCommandInfo> CPU::get_device_commands()
     r.push_back({"tstep",       "[count]",          "Executes commands of this processor, the others running for the same time"});
     r.push_back({"over",        "",                 "Steps over a call: runs until it returns"});
     r.push_back({"out",         "",                 "Runs until the current routine returns"});
-    r.push_back({"until",       "address",          "Runs until this processor reaches the address"});
+    r.push_back({"until",       "[address]",        "Runs until this processor reaches the address; without one, until a breakpoint or a trap caught pauses the machine"});
     return r;
 }
 
@@ -2339,6 +2434,16 @@ bool CPU::get_field(const std::string &field, unsigned int from, unsigned int to
         out.values.push_back(m_debug);
         return true;
     }
+    if (field == "caught" && reports_traps()) {
+        out.text = (m_caught == 0) ? std::string("-") : catch_name(m_caught);
+        return true;
+    }
+    if (field == "caught_pc" && reports_traps()) {
+        out.numeric = true;
+        out.width = 16;
+        out.values.push_back(m_caught_pc);
+        return true;
+    }
     if (field == "disasm") {
         DisAsm * d = disasm();
         if (d == nullptr) return false;
@@ -2367,23 +2472,51 @@ emulator::Result CPU::send_command(const std::string &command, const std::string
         return emulator::Result::ok();
     }
     if (command == "run") {
-        // Breakpoints are only tested in DEBUG_BRAKES, so resuming has to keep
-        // that mode as long as at least one breakpoint is set
-        m_debug = (!m_breakpoints.empty())? DEBUG_BRAKES : DEBUG_OFF;
+        // Breakpoints and traps are only tested in DEBUG_BRAKES, so resuming
+        // has to keep that mode as long as at least one of them is set. The
+        // stop it resumes from is over
+        break_hit = BREAK_NONE;
+        clear_caught();
+        m_debug = has_stops()? DEBUG_BRAKES : DEBUG_OFF;
         return emulator::Result::ok();
     }
     if (command == "step") {
+        break_hit = BREAK_NONE;
+        clear_caught();
         m_debug = DEBUG_STEP;
         return emulator::Result::ok();
     }
     if (command == "breakpoint") {
         if (p.empty()) {
-            // No address means "forget them all" and stop watching
+            // No address means "forget them all" and stop watching, unless a
+            // trap is still to be caught
             clear_breakpoints();
-            if (m_debug == DEBUG_BRAKES) m_debug = DEBUG_OFF;
+            if (m_debug == DEBUG_BRAKES && !has_stops()) m_debug = DEBUG_OFF;
             return emulator::Result::ok();
         }
         add_breakpoint(parse_numeric_value(p[0]));
+        if (m_debug == DEBUG_OFF) m_debug = DEBUG_BRAKES;
+        return emulator::Result::ok();
+    }
+    if (command == "catch" && reports_traps()) {
+        if (p.empty() || p[0].empty()) {
+            clear_catches();
+            if (m_debug == DEBUG_BRAKES && !has_stops()) m_debug = DEBUG_OFF;
+            return emulator::Result::ok();
+        }
+        unsigned int v = 0;
+        if (str_tolower(p[0]) == "halt") v = CATCH_HALT;
+        else {
+            v = parse_numeric_value(p[0]);
+            //0 stands for "nothing caught" in the field; no processor traps through it
+            if (v == 0 || v >= CATCH_HALT)
+                return emulator::Result::error(emulator::ErrorCode::BadParameters,
+                    "{CPU|" + std::string(QT_TRANSLATE_NOOP("CPU", "Command 'catch' expects a vector or halt")) + "}");
+        }
+        if (m_catches.size() >= MAX_CATCHES && !has_catch(v))
+            return emulator::Result::error(emulator::ErrorCode::BadParameters,
+                "{CPU|" + std::string(QT_TRANSLATE_NOOP("CPU", "Too many traps to catch")) + "}");
+        add_catch(v);
         if (m_debug == DEBUG_OFF) m_debug = DEBUG_BRAKES;
         return emulator::Result::ok();
     }
@@ -2539,6 +2672,8 @@ MapperPage * MemoryMapper::fill_page(unsigned int page, uint64_t tag)
 #endif
     e->device_r = e->device_w = nullptr;
     e->offset = 0;
+    e->snoop = nullptr;
+    e->snoop_offset = 0;
     e->timeout_r = e->timeout_w = true;
 #ifdef ECAT_EMBEDDED
     e->direct_r = e->direct_w = nullptr;
@@ -2588,11 +2723,20 @@ MapperPage * MemoryMapper::fill_page(unsigned int page, uint64_t tag)
             const unsigned int a1 = p_end - mr->range_begin + mr->base;
             const unsigned int r = mr->device->route(a0, MODE_R);
             const unsigned int w = mr->device->route(a0, MODE_W);
+            //A listener of the writes counts as absent, like PASS: the page
+            //only remembers it, and one listener per page at most
+            const bool w_pass = (w == ROUTE_PASS || w == ROUTE_SNOOP);
             if (r != mr->device->route(a1, MODE_R) || w != mr->device->route(a1, MODE_W)
-                || r == ROUTE_OR || r == ROUTE_THROUGH || w == ROUTE_OR || w == ROUTE_THROUGH
-                || (r == ROUTE_PASS) != (w == ROUTE_PASS)) {
+                || r == ROUTE_OR || r == ROUTE_THROUGH || r == ROUTE_SNOOP
+                || w == ROUTE_OR || w == ROUTE_THROUGH
+                || (r == ROUTE_PASS) != w_pass
+                || (w == ROUTE_SNOOP && e->snoop != nullptr)) {
                 e->uncached = true;
                 return nullptr;
+            }
+            if (w == ROUTE_SNOOP) {
+                e->snoop = mr->device;
+                e->snoop_offset = mr->base - mr->range_begin;
             }
             //Left to the ranges after it both ways: as if it were not there
             if (r == ROUTE_PASS) continue;
@@ -3205,7 +3349,7 @@ bool MemoryMapper::reads_on(unsigned int range_index, unsigned int route) const
 bool MemoryMapper::goes_through(unsigned int range_index, unsigned int route) const
 {
     const MapperRange & mr = this->ranges[range_index];
-    return mr.through || (mr.routed && route == ROUTE_THROUGH);
+    return mr.through || (mr.routed && (route == ROUTE_THROUGH || route == ROUTE_SNOOP));
 }
 
 // Whether anything is mapped at the address at all: a range of the other
@@ -3226,7 +3370,7 @@ bool MemoryMapper::responds(unsigned int address, unsigned int mode)
             if (mr->routed) {
                 const unsigned int r = mr->device->route(address - mr->range_begin + mr->base,
                                                          ((mode & MODE_R) != 0) ? MODE_R : MODE_W);
-                if (r == ROUTE_PASS) continue;
+                if (r == ROUTE_PASS || r == ROUTE_SNOOP) continue;
                 if (r == ROUTE_TIMEOUT) return false;
             }
             return true;
@@ -3242,6 +3386,7 @@ void MemoryMapper::write(unsigned int address, unsigned int value)
     if (e != nullptr && e->uncached_w) e = nullptr;   //this way is not cached
 #endif
     if (e != nullptr) {
+        if (e->snoop != nullptr) e->snoop->set_value(address + e->snoop_offset, value);
         this->last_device = e->device_w;
         if (e->device_w != nullptr) {
             this->no_device = false;
@@ -3262,6 +3407,13 @@ void MemoryMapper::write(unsigned int address, unsigned int value)
     this->no_device = false;
     unsigned int route = ROUTE_ANSWER;
     AddressableDevice * d = map_write(address, &address_on_device, &range_index, &route);
+    //A listener takes the write and leaves the cycle to the ranges after it
+    while (d != nullptr && route == ROUTE_SNOOP) {
+        d->set_value(address_on_device, value);
+        d = (range_index < this->ranges_count)
+            ? this->map(&(this->ranges), range_index + 1, this->ranges_count, this->i_config.value, address, MODE_W, &address_on_device, &range_index, &route)
+            : nullptr;
+    }
     this->last_device = d;
     if (d == nullptr) {
         this->no_device = !this->responds(address, MODE_W);
@@ -3391,6 +3543,7 @@ void MemoryMapper::write_word(unsigned int address, unsigned int value)
     if (e != nullptr && e->uncached_w) e = nullptr;   //this way is not cached
 #endif
     if (e != nullptr) {
+        if (e->snoop != nullptr) e->snoop->set_value_word(address + e->snoop_offset, value);
         this->last_device = e->device_w;
         if (e->device_w != nullptr) {
             this->no_device = false;
@@ -3415,6 +3568,13 @@ void MemoryMapper::write_word(unsigned int address, unsigned int value)
     this->no_device = false;
     unsigned int route = ROUTE_ANSWER;
     AddressableDevice * d = map_write(address, &address_on_device, &range_index, &route);
+    //See write(): a listener takes the word, the ranges after it answer
+    while (d != nullptr && route == ROUTE_SNOOP) {
+        d->set_value_word(address_on_device, value);
+        d = (range_index < this->ranges_count)
+            ? this->map(&(this->ranges), range_index + 1, this->ranges_count, this->i_config.value, address, MODE_W, &address_on_device, &range_index, &route)
+            : nullptr;
+    }
     this->last_device = d;
     if (d == nullptr) {
         this->no_device = !this->responds(address, MODE_W);

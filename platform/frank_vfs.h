@@ -1,5 +1,5 @@
 /*
- * frank-ecat — eCat3 on RP2350 (FRANK M2)
+ * frank-ecat — eCat3 on RP2350 (the FRANK boards)
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -35,7 +35,7 @@ extern const unsigned ecat_machine_count;
 
 const ecat_vfs_entry_t *ecat_vfs_find(const char *path);
 
-/* the card is mounted (platform_mount_sd() == FR_OK) */
+/* the card is mounted (frank_sd_mount() == FR_OK) */
 void frank_fs_set_sd(bool mounted);
 
 #ifdef __cplusplus

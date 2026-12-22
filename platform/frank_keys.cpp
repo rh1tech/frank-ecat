@@ -1,5 +1,5 @@
 /*
- * frank-ecat — eCat3 on RP2350 (FRANK M2)
+ * frank-ecat — eCat3 on RP2350 (the FRANK boards)
  *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: GPL-3.0-or-later

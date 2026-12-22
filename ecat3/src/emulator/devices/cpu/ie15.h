@@ -63,6 +63,12 @@ private:
     AddressableDevice * m_port_dev[2][32];
     unsigned int m_port_addr[2][32];
     uint64_t m_port_tag = 0;
+    // the terminal's logic, when it is all this processor clocks: it is given
+    // the cycles owed (m_owed) straight, before a port's access and at the end
+    class IE15IO * m_io = nullptr;
+    unsigned int m_owed = 0;
+    unsigned int m_own_domain = 0;
+    void settle();
     void refresh_direct();
 public:
     unsigned int execute_batched(unsigned int limit, unsigned int domain, unsigned int budget, bool * accounted) override;
@@ -73,7 +79,11 @@ private:
     static bool port_op(unsigned op);   // команда обращается к порту маппера
 
     uint8_t fetch();
+#ifdef ECAT_EMBEDDED
+    uint8_t arg() { return m_code != nullptr ? m_code[m_pc] : (uint8_t)mm->read(m_pc) & 0xFF; }
+#else
     uint8_t arg() { return (uint8_t)mm->read(m_pc) & 0xFF; }
+#endif
     uint8_t reg_lo(unsigned r) const { return (uint8_t)m_regs[(m_rf ? 16 : 0) + r]; }
     uint16_t reg(unsigned r) const { return m_regs[(m_rf ? 16 : 0) + r]; }
     void set_reg(unsigned r, uint16_t v) { m_regs[(m_rf ? 16 : 0) + r] = v & 0xFFF; }

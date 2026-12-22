@@ -5,6 +5,7 @@
 
 #include <cstring>
 
+#include "emulator/devices/specific/dvk_ie15.h"
 #include "ie15.h"
 #include "emulator/disasm.h"
 #include "emulator/utils.h"
@@ -130,12 +131,30 @@ void IE15CPU::refresh_direct()
         for (unsigned int p = 0; p < 32; p++)
             m_port_dev[m][p] = mm->port_target(p, m ? MODE_W : MODE_R, &m_port_addr[m][p]);
     m_port_tag = tag;
+    settle();
+    m_own_domain = 0;       //m_domain is the clocked devices' only
+    const std::vector<CPU*> &cpus = im->dm->get_cpus();
+    for (unsigned int i = 0; i < cpus.size(); i++) if (cpus[i] == this) m_own_domain = i;
+    m_io = dynamic_cast<IE15IO *>(im->dm->sole_clocked(m_own_domain));
+}
+
+inline void IE15CPU::settle()
+{
+    if (m_owed == 0) return;
+    const unsigned int n = m_owed;
+    m_owed = 0;
+    m_io->tick(n);
 }
 
 unsigned int IE15CPU::port_in(unsigned int port)
 {
     AddressableDevice * d = m_port_dev[0][port & 31];
     if (d == nullptr) return mm->read_port(port);
+    if (d == m_io) {
+        if (im->dm->m_pending[m_own_domain] != 0) im->dm->sync_domain(m_own_domain);
+        settle();
+        return m_io->IE15IO::get_value(m_port_addr[0][port & 31]);
+    }
     if (d->m_sync_on_access) im->dm->sync_pending();
     return d->get_value(m_port_addr[0][port & 31]);
 }
@@ -144,6 +163,12 @@ void IE15CPU::port_out(unsigned int port, unsigned int value)
 {
     AddressableDevice * d = m_port_dev[1][port & 31];
     if (d == nullptr) { mm->write_port(port, value); return; }
+    if (d == m_io) {
+        if (im->dm->m_pending[m_own_domain] != 0) im->dm->sync_domain(m_own_domain);
+        settle();
+        m_io->IE15IO::set_value(m_port_addr[1][port & 31], value);
+        return;
+    }
     if (d->m_sync_on_access) im->dm->sync_pending();
     d->set_value(m_port_addr[1][port & 31], value);
 }
@@ -324,10 +349,17 @@ unsigned int IE15CPU::execute_batched(unsigned int limit, unsigned int domain, u
             op = code[m_pc];
         } while (n < BATCH && !port_op(op));
         total += n;
+        if (m_io != nullptr) {
+            m_owed += n;
+            if (m_owed >= budget) settle();
+            if (m_code != code) break;
+            continue;
+        }
         dm->add_pending(domain, n);
         if (dm->m_pending[domain] >= budget) dm->sync_domain(domain);
         if (m_code != code) break;      //the map changed under it
     }
+    if (m_io != nullptr) settle();
     return total;
 }
 #endif

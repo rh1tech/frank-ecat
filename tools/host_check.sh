@@ -18,7 +18,12 @@ fail=0
 # the disk the same): a typed key reaches the program a batch later
 # work-agat-9-yazs-regs logs the ЯЗС's envelope and drum counters one step
 # apart: the keyboard port polled without bringing the devices up to date
-KNOWN="work-dvk3-panel-halt work-rk86-vg75 disk-pravetz-8a-init work-agat-9-yazs-regs"
+# the AZBK's screens take 32-bit dots, the embedded surface has 8 (the machine is
+# not in the firmware)
+KNOWN="work-dvk3-panel-halt work-rk86-vg75 disk-pravetz-8a-init work-agat-9-yazs-regs
+ boot-bk0011m-azbk timing-bk0011m-azbk work-bk0011m-azbk-azirq work-bk0011m-azbk-azpic
+ work-bk0011m-azbk-hwtest work-bk0011m-azbk-setup"
+KNOWN=$(echo $KNOWN)
 for m in $MACHINES; do
     out=$(python3 tests/run_tests.py -j 8 --exe "$EXE" -k "$m" 2>&1)
     failed=$(echo "$out" | grep -E "^\[[0-9]+/[0-9]+\]" | grep -v " ок " | awk '{print $2}')

@@ -7,7 +7,8 @@
 # ecat_core: an OBJECT library of the upstream core with ECAT_EMBEDDED and
 # ECAT_SINGLE_THREAD, from upstream's own source list
 # (ecat3/src/emulator_sources.cmake) minus the host audio back-ends (the firmware
-# has its own, ecat_create_audio_driver()) and the screen cache. Plus
+# has its own, ecat_create_audio_driver()), the screen cache, the AZBK (32 MB
+# of its own) and the launching of programs by platform name. Plus
 # dsk_tools_core.
 #
 
@@ -17,7 +18,7 @@ include(${ECAT3_SRC}/emulator_sources.cmake)   # ECAT_CORE_SOURCES, absolute pat
 set(ECAT_CORE_FW_SOURCES ${ECAT_CORE_SOURCES})
 list(FILTER ECAT_CORE_FW_SOURCES INCLUDE REGEX "\\.(cpp|c)$")
 list(FILTER ECAT_CORE_FW_SOURCES EXCLUDE REGEX
-    "(audio_driver_miniaudio|audio_driver_sdl|miniaudio\\.c|/cache\\.cpp)")
+    "(audio_driver_miniaudio|audio_driver_sdl|miniaudio\\.c|/cache\\.cpp|/azbk[a-z_]*\\.cpp|/platform_launch\\.cpp|/host_dir\\.cpp)")
 
 set(DSK_TOOLS_DIR ${ECAT3_SRC}/libs/dsk_tools)
 set(DSK_TOOLS_CORE_SOURCES

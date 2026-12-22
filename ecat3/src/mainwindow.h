@@ -35,6 +35,11 @@ public:
     //is kept here for main(), which turns it into the status of the process
     int script_exit_code() const { return rec_exit_code; }
 
+    //--platform: the program is started by the launch script of its platform
+    //(deploy/launch/platforms.cfg), which also names the machine. Called
+    //before show(); program is an absolute path
+    void set_platform_launch(const QString &platform, const QString &program);
+
     Emulator *e;
 
 #ifdef ENABLE_MCP
@@ -99,6 +104,13 @@ private slots:
     //Remembered disks: the configuration's image back into the drive
     void fdd_default(unsigned int n);
     void hdd_default(unsigned int n);
+
+    //A microSD card socket (class "sdcard", the AZBK): a folder of the
+    //computer instead of an image
+    void sd_open(unsigned int n);
+    void sd_eject(unsigned int n);
+    void sd_write(unsigned int n);
+    void sd_default(unsigned int n);
 
     void update_fdds();                 //The lamps of the floppy and hard disk drives
 
@@ -201,6 +213,16 @@ private:
     std::vector<ComputerDevice*> hdds;
     void hdd_show(unsigned int n);
     unsigned int hdds_found = 0;
+    // microSD card sockets: a button with a menu, as for a hard disk. Driven
+    // through the commands load (a folder), eject, protect, flush and the
+    // fields attached, path, protected, files
+    QToolButton * sd_button[2];
+    QMenu * sd_menu[2];
+    std::vector<ComputerDevice*> sds;
+    void sd_show(unsigned int n);
+    unsigned int sd_files(unsigned int n);
+    bool sd_files_may_go(unsigned int n);
+    unsigned int sds_found = 0;
     void fdd_show(unsigned int n);
     //Writes what a drive holds into the ini when the setting is on
     void disk_changed(ComputerDevice * dev);
@@ -241,6 +263,9 @@ private:
     bool startup_load = false;          //The machine of the command line is being loaded
     bool cmdline_starting = false;      //The machine of a command line script is being loaded
     QString script_file;
+    QString launch_platform;            //--platform and its program
+    QString launch_program;
+    bool launch_running = false;        //Its launch script runs: an error is reported when it ends
 
     QString resolve_startup_path(const QString &file_name) const;
     void start_script(bool from_cmdline = true);
@@ -291,6 +316,7 @@ private:
     void CreateScreenMenu();
     void CreateFDDMenu(unsigned int n);
     void CreateHDDMenu(unsigned int n);
+    void CreateSDMenu(unsigned int n);
 
     void set_title();
 
@@ -308,7 +334,10 @@ private:
     int mouse_rec_y = 0;
     int mouse_buttons = 0;              //Bit 0 - left (button 1), bit 1 - right (button 2)
     int mouse_speed = 25;               //Percent: steps a line of the machine's screen crossed by the host pointer
-    QMenu * sound_latency_menu = nullptr; //Settings > Sound latency, made once
+    QMenu * sound_menu = nullptr;       //Settings > Sound, made once with the three below
+    QMenu * sound_latency_menu = nullptr; //Settings > Sound > Latency
+    QMenu * sound_rate_menu = nullptr;  //Settings > Sound > Sample rate
+    QMenu * sound_filter_menu = nullptr; //Settings > Sound > Filter
     QMenu * mouse_speed_menu = nullptr; //Display > Mouse speed, made once
     bool screenshot_as_shown = false;   //Settings > Screenshot type: the picture of the window, not the machine's pixels
     QMenu * screenshot_menu = nullptr;  //Settings > Screenshot type, made once

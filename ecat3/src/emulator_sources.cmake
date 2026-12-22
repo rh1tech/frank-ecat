@@ -13,6 +13,7 @@ set(ECAT_CORE_SOURCES
     emulator/config.cpp emulator/config.h
     emulator/config_ext.cpp emulator/config_ext.h
     emulator/cache.cpp emulator/cache.h
+    emulator/host_dir.cpp emulator/host_dir.h
     emulator/video_recorder.cpp emulator/video_recorder.h
     emulator/config_fields.cpp emulator/config_fields.h
     emulator/state.cpp emulator/state.h
@@ -22,6 +23,7 @@ set(ECAT_CORE_SOURCES
     emulator/debug.h
     emulator/result.h
     emulator/emulator.cpp emulator/emulator.h
+    emulator/emu_key.h
     emulator/thread_compat.h
     emulator/utils.cpp emulator/utils.h
     emulator/files.h emulator/files.cpp
@@ -37,6 +39,7 @@ set(ECAT_CORE_SOURCES
     emulator/script/script_log.cpp emulator/script/script_log.h
     emulator/script/script_engine.cpp emulator/script/script_engine.h
     emulator/script/script_recorder.cpp emulator/script/script_recorder.h
+    emulator/script/platform_launch.cpp emulator/script/platform_launch.h
 
     emulator/devices/cpu/i8080.cpp emulator/devices/cpu/i8080.h
     emulator/devices/cpu/i8080_context.h
@@ -117,6 +120,14 @@ set(ECAT_CORE_SOURCES
     emulator/devices/specific/uknc_hdd.h emulator/devices/specific/uknc_hdd.cpp
     emulator/devices/specific/uknc_ram_timing.h emulator/devices/specific/uknc_ram_timing.cpp
     emulator/devices/specific/smk512.h emulator/devices/specific/smk512.cpp
+    emulator/devices/specific/azbk.h emulator/devices/specific/azbk.cpp
+    emulator/devices/specific/azbk_vga.h emulator/devices/specific/azbk_vga.cpp
+    emulator/devices/specific/azbk_blitter.h emulator/devices/specific/azbk_blitter.cpp
+    emulator/devices/specific/azbk_display.h emulator/devices/specific/azbk_display.cpp
+    emulator/devices/specific/azbk_sound.h emulator/devices/specific/azbk_sound.cpp
+    emulator/devices/specific/azbk_disk.h emulator/devices/specific/azbk_disk.cpp
+    emulator/devices/specific/azbk_sdcard.h emulator/devices/specific/azbk_sdcard.cpp
+    emulator/devices/common/hdd_unit.h emulator/devices/common/hdd_unit.cpp
     emulator/devices/specific/a16m.h emulator/devices/specific/a16m.cpp
     emulator/devices/specific/uknc_timer.h emulator/devices/specific/uknc_timer.cpp
     emulator/devices/specific/uknc_keyboard.h emulator/devices/specific/uknc_keyboard.cpp
@@ -180,3 +191,16 @@ else()
 endif()
 
 list(TRANSFORM ECAT_CORE_SOURCES PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
+
+# miniaudio only plays (ma_device, audio_driver_miniaudio.cpp). Its decoders
+# (WAV, FLAC, MP3), encoder, generators, node graph and engine went into every
+# build all the same: 0.3 MB of the Windows exe. The driver gets the same
+# switches, so that both files read the header alike and a call into the parts
+# left out fails to compile
+set_property(SOURCE
+        ${CMAKE_CURRENT_LIST_DIR}/libs/miniaudio/miniaudio.c
+        ${CMAKE_CURRENT_LIST_DIR}/emulator/audio/audio_driver_miniaudio.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS
+        MA_NO_DECODING MA_NO_ENCODING MA_NO_WAV MA_NO_FLAC MA_NO_MP3
+        MA_NO_GENERATION MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_RESOURCE_MANAGER
+)

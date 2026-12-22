@@ -42,6 +42,7 @@
 #define ROUTE_TIMEOUT           2
 #define ROUTE_THROUGH           3
 #define ROUTE_OR                4
+#define ROUTE_SNOOP             5
 
 #define DEBUG_OFF               0
 #define DEBUG_STOPPED           1
@@ -52,6 +53,11 @@
 #define BREAK_NONE              0
 #define BREAK_POINT             1       // a breakpoint of its list
 #define BREAK_TEMP              2       // the debugger's own stop, CPU::set_temp_break()
+#define BREAK_TRAP              3       // a trap of its catch list, CPU::trap_taken()
+
+//The entry into the console (halt) mode in a catch list, CPU::add_catch():
+//above every vector a processor has
+#define CATCH_HALT              0x10000u
 
 //The debugger's own stop, see CPU::set_temp_break()
 #define TEMP_NONE               0
@@ -248,6 +254,7 @@ typedef std::vector<DeviceOption> DeviceOptions;
 #define CONFIG_FIELD_CHOICE     0   // one of values
 #define CONFIG_FIELD_STRING     1   // free text, def when not set (may be empty)
 #define CONFIG_FIELD_FILE       2   // a file name; files is the file dialog filter
+#define CONFIG_FIELD_DIR        3   // a directory name, chosen by a dialog (never embedded)
 
 struct ConfigFieldValue {
     std::string value;              // as written in the config
@@ -339,6 +346,10 @@ struct MapperPage {
     AddressableDevice * device_r;   //nullptr: nothing answers a read here
     AddressableDevice * device_w;   //nullptr: nothing answers a write here
     unsigned int        offset;     //address_on_device == address + offset
+    //A routed device that listens to every write of the page (ROUTE_SNOOP):
+    //it gets the write first, then device_w answers it as usual
+    AddressableDevice * snoop;
+    unsigned int        snoop_offset;
     bool                uncached;   //this page needs the full scan under this tag
     bool                timeout_r;  //what no_device becomes when device_r is null
     bool                timeout_w;
@@ -583,6 +594,7 @@ struct BusReply {
     unsigned int setup_rmw_ns = 0;  //the same for DOUT of the write half of a read-modify-write
     unsigned int reply_ns = 0;      //from the point to RPLY
     unsigned int rmw_extra = 0;     //half clocks a fast memory adds to the write half of a read-modify-write
+    unsigned int read_extra = 0;    //half clocks a fast memory adds to a read (AZBK: SDRAM behind the FPGA, writes posted)
     //How much later than the processor's time 0 the points come: the phase the
     //dividers of the processor clock and of the controller took at power-on
     unsigned int phase_ns = 0;
@@ -674,11 +686,14 @@ public:
     //(ROUTE_ANSWER), leave the address to the ranges after it (ROUTE_PASS),
     //hold the bus without an answer (ROUTE_TIMEOUT), or answer a write and let
     //it go on to the ranges after it as well (ROUTE_THROUGH), or answer a read
-    //wired together with the ranges after it, OR-ed like "or_read" (ROUTE_OR).
-    //A board that
-    //switches parts of the machine's own memory off, like the СМК of the БК,
-    //decides this by its mode. Must be free of side effects: the debugger and
-    //the bus timing ask too
+    //wired together with the ranges after it, OR-ed like "or_read" (ROUTE_OR),
+    //or take a write without answering it (ROUTE_SNOOP, writes only): the
+    //device stores the value, and the cycle, its reply and its timing belong
+    //to the ranges after it, as if the device were not there. The shadow
+    //windows of the AZBK listen to the writes into the БК's own memory that
+    //way. A board that switches parts of the machine's own memory off, like
+    //the СМК of the БК, decides this by its mode. Must be free of side
+    //effects: the debugger and the bus timing ask too
     virtual unsigned int route(unsigned int address, unsigned int mode) { (void)address; (void)mode; return ROUTE_ANSWER; }
 
     std::vector<DeviceFieldInfo> get_device_fields() override;
@@ -765,6 +780,10 @@ protected:
     bool random_fill;
     unsigned int read_callback;
     unsigned int write_callback;
+    //state_pages = 1: a saved state keeps only the 4 KB pages that are not all
+    //zero, in one blob, instead of the hex dump - for a memory of megabytes
+    //that a program fills only in part (the 32 MB of the AZBK)
+    bool m_state_pages = false;
 
 public:
 #ifdef ECAT_EMBEDDED
@@ -985,6 +1004,13 @@ public:
         m_pending[domain] = 0;
         clock(domain, p);
     }
+    //The only device this domain clocks, when it is given the cycles as they
+    //are; its processor may then clock it itself (IE15CPU)
+    ComputerDevice * sole_clocked(unsigned int domain) const
+    {
+        if (domain >= clocked_devices.size() || clocked_devices[domain].size() != 1) return nullptr;
+        return clocked_devices[domain][0].direct ? clocked_devices[domain][0].device : nullptr;
+    }
     //Every domain up to date: before an access to a device, before a script acts
     //(of the domains the calling core runs: those of the other are its own)
     inline void sync_pending()
@@ -1052,6 +1078,10 @@ class CPU: public ComputerDevice
 {
 private:
     std::vector<unsigned int> m_breakpoints;
+    std::vector<unsigned int> m_catches;    //Vectors to stop on, CATCH_HALT
+    bool m_trap_hit;                //trap_taken() matched during this instruction
+    unsigned int m_caught;          //What the last stop on a trap caught, 0 - none
+    unsigned int m_caught_pc;       //Where the program it interrupted goes on
     unsigned int m_temp_mode;
     unsigned int m_temp_pc;
     unsigned int m_temp_sp;
@@ -1133,6 +1163,37 @@ public:
     void clear_breakpoints();
     const std::vector<unsigned int> & get_breakpoints() const { return m_breakpoints; }
 
+    //Stops on a trap or an interrupt through a vector, or on the entry into the
+    //console mode (CATCH_HALT). A processor that reports them (reports_traps())
+    //calls trap_taken() for each one it takes; in DEBUG_BRAKES a listed one
+    //stops it after the instruction, at the first command of the handler. The
+    //same room rule as the breakpoints: the window reads the list
+    static const size_t MAX_CATCHES = 16;
+    virtual bool reports_traps() const { return false; }
+    bool has_catch(unsigned int vector) const;
+    void add_catch(unsigned int vector);
+    void remove_catch(unsigned int vector);
+    void clear_catches();
+    const std::vector<unsigned int> & get_catches() const { return m_catches; }
+    //pc: where the interrupted program goes on (the return address the trap
+    //saves; for the console entry, PC when it came)
+    void trap_taken(unsigned int vector, unsigned int pc)
+    {
+        if (m_debug == DEBUG_BRAKES && !m_trap_hit && !m_catches.empty() && has_catch(vector)) {
+            m_trap_hit = true;
+            m_caught = vector;
+            m_caught_pc = pc;
+        }
+    }
+    unsigned int caught() const { return m_caught; }
+    unsigned int caught_pc() const { return m_caught_pc; }
+    void clear_caught() { m_caught = 0; m_caught_pc = 0; }
+    //A vector as the processor writes it (octal on a PDP-11), or "halt"
+    std::string catch_name(unsigned int vector) const;
+    //Anything that makes DEBUG_BRAKES worth running: a breakpoint, the
+    //debugger's own stop, a trap to catch
+    bool has_stops() const { return !m_breakpoints.empty() || m_temp_mode != TEMP_NONE || !m_catches.empty(); }
+
     //The debugger's own stop, checked with the breakpoints in DEBUG_BRAKES and
     //forgotten when it is reached: at pc (TEMP_PC); when the stack pointer is
     //back at sp or higher, after a return instruction or at pc (TEMP_RETURN:
@@ -1152,7 +1213,14 @@ public:
     void debug_after()
     {
         if (m_debug == DEBUG_STEP) m_debug = DEBUG_STOPPED;
-        else if (m_debug == DEBUG_BRAKES && break_test()) m_debug = DEBUG_STOPPED;
+        else if (m_debug == DEBUG_BRAKES) {
+            //A trap caught stops at the handler, whatever breakpoint is there
+            if (m_trap_hit) {
+                break_hit = BREAK_TRAP;
+                m_debug = DEBUG_STOPPED;
+            } else if (break_test()) m_debug = DEBUG_STOPPED;
+        }
+        m_trap_hit = false;
     }
     bool break_test();
     bool returned();

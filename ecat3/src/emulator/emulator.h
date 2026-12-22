@@ -286,6 +286,9 @@ private:
     bool m_video_capturing = false;     //The sound outputs capture for it; GUI thread
     void collect_video_audio(bool flush);
     std::vector<GenericSound*> sound_outputs();
+    //Every output that opens an audio device: those, and the speakers the
+    //tape recorders are heard through (no devices of the machine)
+    std::vector<GenericSound*> audio_devices();
 
     //Applies the @state section of a .ecats. Called by run() on the emulation
     //thread, after reset(true) and before the loop starts, so that no device
@@ -311,6 +314,10 @@ public:
     //Configurations of the user (.ext), listed by the machine chooser next to
     //those of computers/
     std::string user_ext_path;
+    //The table of platforms and the launch scripts of a platform launch
+    //(PLATFORM, --platform, ?platform=). The constructor puts it beside
+    //work_path: <root>/computers/ and <root>/launch/
+    std::string platforms_path;
 
     bool loaded;
 
@@ -497,10 +504,19 @@ public:
     //An exception fn throws comes out of invoke() as std::runtime_error.
     //fn must not wait for the calling thread: that one is waiting here
     void invoke(const std::function<void()> &fn);
+    //Runs fn on the calling thread while the emulation thread stands between
+    //two time slices, as invoke() would have it: for what has to be done on
+    //this thread, as opening an audio device (Web Audio exists only on the
+    //page's main thread). fn must not wait for the emulation thread
+    void while_held(const std::function<void()> &fn);
 
     void set_volume(int value);
     void set_muted(bool muted);
     void set_sound_latency(unsigned int ms);
+    // Settings > Sound of the window, from any thread: the rate of every audio
+    // output (0 - each machine's own) and the cutoff of their filter (0 - off)
+    void set_sound_rate(unsigned int hz);
+    void set_sound_filter(unsigned int hz);
 
     // Emulation > Speed: how fast emulated time runs against the wall clock,
     // in quarters (1 = 0.25x, 4 = 1x, 40 = 10x, up to SPEED_MAX_Q), 0 - as
@@ -538,7 +554,8 @@ public:
         DSTOP_BREAKPOINT,       // a breakpoint of the processor's list
         DSTOP_TEMP,             // step over, step out, run to an address
         DSTOP_ERROR,            // a device refused what the guest asked
-        DSTOP_NO_PROGRESS       // a step found the processor executing nothing (held, waiting)
+        DSTOP_NO_PROGRESS,      // a step found the processor executing nothing (held, waiting)
+        DSTOP_TRAP              // a trap of the processor's catch list, CPU::caught() tells which
     };
     void debug_attach(bool on);
     //The debugger goes: a paused machine runs on, the breakpoints are no
@@ -553,9 +570,11 @@ public:
     //its own step. Any thread
     bool debug_held() const { return m_debug_paused && !m_stepping; }
     void debug_pause();
-    //Resumes: stopping at the breakpoints and the debugger's own stop, or
-    //with all of that left aside
+    //Resumes: stopping at the breakpoints, the traps to catch and the
+    //debugger's own stop, or with all of that left aside
     void debug_run(bool breakpoints);
+    //Some processor has a stop to run into (CPU::has_stops())
+    bool debug_has_stops() const;
     void debug_step(CPU * c, unsigned int count = 1);
     //A call is stepped over, anything else is stepped
     void debug_step_over(CPU * c);
@@ -584,6 +603,10 @@ public:
     //A script is parsed before the machine is loaded, because its MACHINE
     //command may select the configuration to start with
     emulator::Result load_script(const std::string &file_name);
+    //The same for a script held in memory: the PLATFORM line a frontend
+    //builds for --platform or ?platform=. file_name names it (the log, the
+    //directory relative names start from)
+    emulator::Result load_script_text(const std::string &text, const std::string &file_name);
 
     //The @script part of the loaded configuration extension. The frontend
     //loads and starts it when nothing else drives the machine: an explicit
@@ -608,6 +631,9 @@ public:
     bool script_finished() const;
     bool script_exit_requested() const;
     int  script_exit_code() const;
+    //The first command of the script that failed (ScriptEngine::get_first_error()),
+    //empty if none: a launch of a program that ends with one has failed
+    std::string script_error() const;
 
     //The engine and the recorder are created on first use and live as long
     //as the emulator: the GUI record / replay controls work on them directly

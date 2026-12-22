@@ -24,6 +24,10 @@
     #include "emulator/audio/audio_driver_miniaudio.h"
 #endif
 
+#if defined(__EMSCRIPTEN__)
+    #include <emscripten/threading.h>
+#endif
+
 std::atomic<int> GenericSound::s_speed_q(4);
 
 void SoundSource::sound_changed()
@@ -47,7 +51,7 @@ GenericSound::GenericSound(InterfaceManager *im, EmulatorConfigDevice *cd):
     , m_volume(100)
     , m_muted(false)
     , m_use_lpf(false)
-    , m_lpf_coutoff(5000)
+    , m_lpf_coutoff(0)
     , m_accumulator(0)
     , m_acc_counter(0)
     , m_last_input(0)
@@ -70,12 +74,16 @@ emulator::Result GenericSound::load_config(SystemData *sd)
 
     // The rate the audio device is opened at. 22050 Hz cuts everything above
     // 11 kHz, which a one-bit beeper does not miss and the Агат ЯЗС does: its
-    // drum 7 hisses at 6-13 kHz
+    // drum 7 hisses at 6-13 kHz. Settings > Sound > Sample rate of the window
+    // ([Sound] rate of the ini) puts one rate over every machine
     const unsigned int rate = read_confg_value(cd, "sample_rate", false, (unsigned int)22050);
     if (rate < 8000 || rate > 192000)
         return emulator::Result::error(emulator::ErrorCode::ConfigError,
             "{GenericSound|" + std::string(QT_TRANSLATE_NOOP("GenericSound", "Incorrect sample rate")) + "} " + name);
-    m_sample_rate = rate;
+    m_config_rate = rate;
+    const int forced = sd->read_setup ? atoi(sd->read_setup("Sound", "rate", "0").c_str()) : 0;
+    m_forced_rate = (forced >= 8000 && forced <= 192000) ? (unsigned int)forced : 0;
+    m_sample_rate = m_forced_rate ? m_forced_rate : m_config_rate;
 
     // The period of the audio device, [Sound] period in ms of the ini: the
     // latency is about four of them (the device holds three, the buffer here
@@ -90,23 +98,19 @@ emulator::Result GenericSound::load_config(SystemData *sd)
 #else
     const char * period_default = "10";
 #endif
-    int period_ms = atoi(sd->read_setup ? sd->read_setup("Sound", "period", period_default).c_str() : period_default);
-    if (period_ms < 2 || period_ms > 200) period_ms = atoi(period_default);
-    unsigned int period = (unsigned int)((uint64_t)rate * period_ms / 1000);
-#if defined(__EMSCRIPTEN__) || defined(USE_SDL_AUDIO)
-    // A power of two: a ScriptProcessorNode takes nothing else, nor do some
-    // SDL backends
-    unsigned int p2 = 64;
-    while (p2 < period) p2 <<= 1;
-    period = p2;
-#endif
-    m_samples_per_buffer = std::max(period, 32u);
+    m_period_ms = atoi(sd->read_setup ? sd->read_setup("Sound", "period", period_default).c_str() : period_default);
+    if (m_period_ms < 2 || m_period_ms > 200) m_period_ms = atoi(period_default);
+    m_samples_per_buffer = period_samples(m_sample_rate);
 
     // The Sound latency menu of the window: ms the buffer is kept at, 0 finds
     // it out by itself
     m_latency_ms = (unsigned int)std::max(0, atoi(sd->read_setup ? sd->read_setup("Sound", "latency", "0").c_str() : "0"));
 
-    m_lpf_coutoff = read_confg_value(cd, "lpf", false, (unsigned int)m_lpf_coutoff);
+    // The filter is the listener's: Settings > Sound > Filter, [Sound] filter
+    // of the ini. It was the configuration's, 5 kHz unless a machine said
+    // otherwise, and the sound came out dull
+    const int cutoff = sd->read_setup ? atoi(sd->read_setup("Sound", "filter", "0").c_str()) : 0;
+    m_lpf_coutoff = std::max(0, cutoff);
     m_use_lpf = (m_lpf_coutoff > 0);
     m_limiter = read_confg_value(cd, "limiter", false, false);
 
@@ -127,6 +131,7 @@ emulator::Result GenericSound::load_config(SystemData *sd)
     }
     m_idle_share = read_confg_value(cd, "idle_share", false, true);
     m_idle_sample.assign(m_sources.size(), 0);
+    m_idle_sample_left.assign(m_sources.size(), 0);
     m_heard.assign(m_sources.size(), m_idle_share ? 1 : 0);
 
     // A source's configuration is read by its constructor, so it can answer
@@ -138,6 +143,7 @@ emulator::Result GenericSound::load_config(SystemData *sd)
     //Without an audio device the whole sound path stays dormant: clock() drops
     //out right after the idle-share check, so a silent run costs less than a
     //loud one
+    m_audio_wanted = sd->audio_enabled;
     if (sd->audio_enabled) init_sound(m_system_clock);
 
     return emulator::Result::ok();
@@ -145,6 +151,68 @@ emulator::Result GenericSound::load_config(SystemData *sd)
 
 // The most the buffer is kept at, automatic or set, ms
 static const unsigned int LATENCY_MAX_MS = 150;
+
+unsigned int GenericSound::period_samples(unsigned int rate) const
+{
+    unsigned int period = (unsigned int)((uint64_t)rate * m_period_ms / 1000);
+#if defined(__EMSCRIPTEN__) || defined(USE_SDL_AUDIO)
+    // A power of two: a ScriptProcessorNode takes nothing else, nor do some
+    // SDL backends
+    unsigned int p2 = 64;
+    while (p2 < period) p2 <<= 1;
+    period = p2;
+#endif
+    return std::max(period, 32u);
+}
+
+void GenericSound::close_sound()
+{
+    if (!m_initialized) return;
+    m_initialized = false;
+    if (m_audio_driver) {
+        // Returns when the callback of the device has finished
+        m_audio_driver->stop();
+        m_audio_driver->close();
+        delete m_audio_driver;
+        m_audio_driver = NULL;
+    }
+}
+
+void GenericSound::set_sample_rate(unsigned int forced)
+{
+    m_forced_rate = (forced >= 8000 && forced <= 192000) ? forced : 0;
+    const unsigned int rate = m_forced_rate ? m_forced_rate : m_config_rate;
+    // Without sound (--no-sound) nothing is played; a WAV or a video takes the
+    // rate it began with to its end
+    if (!m_audio_wanted || m_capture || m_video_capture) return;
+#if defined(__EMSCRIPTEN__)
+    // Web Audio exists only on the page's main thread (Emulator::set_sound_rate
+    // calls from there); a script runs on the emulation thread
+    if (!emscripten_is_main_runtime_thread()) return;
+#endif
+    if (m_initialized && rate == m_sample_rate) return;
+    const unsigned int old = m_sample_rate;
+    close_sound();
+    open_at(rate);
+    // A device that will not take the rate stays at the old one; with none at
+    // all the samples are still made at the rate the pipeline says
+    if (!m_initialized && rate != old) open_at(old);
+    if (!m_initialized) setup_pipeline();
+}
+
+void GenericSound::open_at(unsigned int rate)
+{
+    m_sample_rate = rate;
+    m_samples_per_buffer = period_samples(rate);
+    init_sound((unsigned int)m_clock_freq);
+}
+
+void GenericSound::set_filter(unsigned int hz)
+{
+    m_lpf_coutoff = (int)std::min(hz, 1000000u);
+    m_use_lpf = m_lpf_coutoff > 0;
+    if (m_pipeline) setup_filter();
+}
 
 void GenericSound::init_sound(unsigned int clock_freq)
 {
@@ -202,18 +270,29 @@ void GenericSound::setup_pipeline()
 
     m_dc_blocker.setup(m_sample_rate, 20);
     m_dc_blocker_left.setup(m_sample_rate, 20);
+    m_dc_blocker_mono.setup(m_sample_rate, 20);
     refresh_sources();
+    setup_filter();
+    m_pipeline = true;
+}
 
+void GenericSound::setup_filter()
+{
     // A cutoff at or above half the sample rate is no filter at all, and
     // ButterworthLowPassFilter::setup() leaves its coefficients unset for it:
     // the output was garbage and the machine went silent (lpf = 16000 at the
     // 22050 Hz of the window)
     m_lpf_on = m_use_lpf && m_lpf_coutoff < (int)(m_sample_rate / 2);
     if (m_lpf_on) {
+        // A history left from a filter switched off long ago, or from another
+        // rate, would click. Its input comes after the DC blocker, about 0
+        m_filter.reset();
+        m_filter_left.reset();
+        m_filter_mono.reset();
         m_filter.setup(m_sample_rate, m_lpf_coutoff);
         m_filter_left.setup(m_sample_rate, m_lpf_coutoff);
+        m_filter_mono.setup(m_sample_rate, m_lpf_coutoff);
     }
-    m_pipeline = true;
 }
 
 // 16-bit PCM, mono or stereo as the output is, the rate the samples were
@@ -247,7 +326,7 @@ unsigned int GenericSound::produced_rate() const
 void GenericSound::begin_video_capture()
 {
     if (!m_pipeline) {
-        if (!m_initialized) m_sample_rate = 44100;
+        if (!m_initialized) m_sample_rate = capture_rate();
         setup_pipeline();
     }
     compat_lock_guard lock(m_buffer_mutex);
@@ -271,15 +350,7 @@ void GenericSound::take_video_samples(std::vector<int16_t> &out)
 
 GenericSound::~GenericSound()
 {
-    if (m_initialized) {
-        m_initialized = false;
-        if (m_audio_driver) {
-            m_audio_driver->stop();
-            m_audio_driver->close();
-            delete m_audio_driver;
-            m_audio_driver = NULL;
-        }
-    }
+    close_sound();
 }
 
 void GenericSound::set_volume(unsigned int volume)
@@ -340,15 +411,19 @@ void GenericSound::listen_to_sources()
 {
     m_listen_left += listen_period(m_system_clock);
     if (!m_idle_taken) {
-        for (size_t i = 0; i < m_sources.size(); i++)
+        for (size_t i = 0; i < m_sources.size(); i++) {
             m_idle_sample[i] = m_sources[i]->sound_sample(LISTEN_AMPLITUDE);
+            m_idle_sample_left[i] = m_sources[i]->sound_sample_left(LISTEN_AMPLITUDE);
+        }
         m_idle_taken = true;
         return;
     }
+    // A stereo source may sound on one side only (channel C of an AZBK AY)
     bool unheard = false;
     for (size_t i = 0; i < m_sources.size(); i++) {
         if (m_heard[i]) continue;
-        if (m_sources[i]->sound_sample(LISTEN_AMPLITUDE) != m_idle_sample[i]) m_heard[i] = 1;
+        if (m_sources[i]->sound_sample(LISTEN_AMPLITUDE) != m_idle_sample[i]
+            || m_sources[i]->sound_sample_left(LISTEN_AMPLITUDE) != m_idle_sample_left[i]) m_heard[i] = 1;
         else unheard = true;
     }
     m_listening = unheard;
@@ -383,7 +458,10 @@ void GenericSound::clock(unsigned int counter)
     // every instruction of the processor the device is clocked with
     // Summed again only when a part of it may have changed: that is most of
     // the cost of sound, paid on every instruction for the same silence
-    if (m_level_dirty || m_self_volatile || m_sources_volatile) {
+    // A video of a stereo mix takes a mono sum of its own (an AY with its
+    // channels over both sides would lose one of them in the right channel)
+    const bool mono = m_video_capture && m_channels == 2;
+    if (m_level_dirty || m_self_volatile || m_sources_volatile || (mono && !m_mono_valid)) {
         m_level_dirty = false;
         m_level = calc_sound_value();
         m_level_left = m_level;
@@ -392,7 +470,15 @@ void GenericSound::clock(unsigned int counter)
         if (m_channels == 2)
             for (size_t i = 0; i < m_active.size(); i++)
                 m_level_left += m_active[i]->sound_sample_left(m_amplitude);
+        m_mono_valid = mono;
+        if (mono) {
+            m_level_mono = calc_sound_value();
+            for (size_t i = 0; i < m_active.size(); i++)
+                m_level_mono += m_active[i]->sound_sample_mono(m_amplitude);
+        }
     }
+    // Out of a video the sum goes stale: the next one sums it anew
+    if (!mono) m_mono_valid = false;
     const int64_t level = m_level;
 
     // The level is weighted by the clock ticks it was held for. An instruction
@@ -401,6 +487,7 @@ void GenericSound::clock(unsigned int counter)
     // bytes of a DAC, the pulse widths of a one-bit output
     m_accumulator += level * counter;
     if (m_channels == 2) m_accumulator_left += m_level_left * counter;
+    if (mono) m_accumulator_mono += m_level_mono * counter;
     m_acc_counter += counter;
 
     m_counter += counter << 8;
@@ -442,11 +529,22 @@ void GenericSound::clock(unsigned int counter)
             if (out_left > 32767.0f) out_left = 32767.0f;
             else if (out_left < -32768.0f) out_left = -32768.0f;
         }
-        m_accumulator = m_accumulator_left = m_acc_counter = 0;
-
         // A video takes the sound whether the window is muted or not: the
         // sound of the speakers is not the sound of the machine
-        if (m_video_capture) m_video_data.push_back(static_cast<int16_t>(out));
+        if (m_video_capture) {
+            float out_mono = out;
+            if (m_channels == 2) {
+                float vm = (m_acc_counter > 0) ? static_cast<float>(m_accumulator_mono) / (float)(m_acc_counter * m_shares) : m_last_input_mono;
+                m_last_input_mono = vm;
+                out_mono = m_dc_blocker_mono.process(vm);
+                if (m_lpf_on) out_mono = m_filter_mono.process(out_mono);
+                if (m_limiter) out_mono = soft_limit(out_mono);
+                if (out_mono > 32767.0f) out_mono = 32767.0f;
+                else if (out_mono < -32768.0f) out_mono = -32768.0f;
+            }
+            m_video_data.push_back(static_cast<int16_t>(out_mono));
+        }
+        m_accumulator = m_accumulator_left = m_accumulator_mono = m_acc_counter = 0;
 
         if (m_muted) out = out_left = 0;
 
@@ -635,6 +733,12 @@ void GenericSound::save_state(StateWriter &w)
         for (size_t i = 0; i < heard.size(); i++) flat[i] = heard[i] ? 1 : 0;
         w.array("heard", reinterpret_cast<const uint8_t *>(flat.data()), flat.size());
         if (!samples.empty()) w.array("idle_sample", samples.data(), samples.size());
+        //Only with a stereo source: for a mono one both sides are the same
+        if (m_channels == 2 && !m_idle_sample_left.empty()) {
+            for (size_t i = 0; i < m_idle_sample_left.size(); i++)
+                samples[i] = static_cast<uint32_t>(m_idle_sample_left[i]);
+            w.array("idle_sample_left", samples.data(), samples.size());
+        }
     }
 }
 
@@ -668,6 +772,10 @@ emulator::Result GenericSound::load_state(const StateReader &r)
         r.array("idle_sample", samples.data(), samples.size());
         for (size_t i = 0; i < m_idle_sample.size(); i++)
             m_idle_sample[i] = static_cast<int32_t>(samples[i]);
+        //A mono mix, or a state from before the left side was kept
+        r.array("idle_sample_left", samples.data(), samples.size());
+        for (size_t i = 0; i < m_idle_sample_left.size() && i < samples.size(); i++)
+            m_idle_sample_left[i] = static_cast<int32_t>(samples[i]);
     }
     return emulator::Result::ok();
 }
@@ -677,20 +785,6 @@ void GenericSound::state_restored()
     //Who is in the mix depends on every source having been restored first
     refresh_sources();
     m_level_dirty = true;
-}
-
-ConfigFields GenericSound::get_config_fields()
-{
-    // Read from cd only: the editor builds the machine without load_config()
-    const std::string editable = str_trim(cd->get_parameter("lpf_editable", false).value);
-    if (editable.empty() || parse_numeric_value(editable, 10) == 0) return {};
-    ConfigField f;
-    f.name = "lpf";
-    f.title = QT_TRANSLATE_NOOP("ConfigFields", "Low-pass filter cutoff, Hz (0 - off)");
-    f.type = CONFIG_FIELD_STRING;
-    // What sounds when the configuration says nothing: the constructor's
-    f.def = "5000";
-    return {f};
 }
 
 std::vector<DeviceFieldInfo> GenericSound::get_device_fields()
@@ -708,6 +802,8 @@ std::vector<DeviceFieldInfo> GenericSound::get_device_fields()
     r.push_back({"overflows", "Times the emulation outran the device",         false});
     r.push_back({"rate",      "How much faster than made the sound plays to fit the audio device, ppm", false});
     r.push_back({"target",    "Samples (frames in stereo) the buffer is kept at", false});
+    r.push_back({"sample_rate", "Hz the samples are made at", false});
+    r.push_back({"filter",    "Cutoff of the low-pass filter in effect, Hz; 0 - none", false});
     return r;
 }
 
@@ -717,6 +813,8 @@ std::vector<DeviceCommandInfo> GenericSound::get_device_commands()
     r.push_back({"volume",  "0-100",    "Sets the volume"});
     r.push_back({"mute",    "[0|1]",    "Mutes or unmutes the sound"});
     r.push_back({"latency", "[ms]",     "Keeps that much sound in the buffer; without a value finds it out by itself"});
+    r.push_back({"sample_rate", "[Hz]", "Reopens the audio device at that rate; without a value at the machine's own"});
+    r.push_back({"filter",  "[Hz]",     "Sets the cutoff of the low-pass filter; without a value or 0 switches it off"});
     r.push_back({"record",  "[\"file.wav\"]", "Starts writing the output to a WAV file; without a name stops and writes it"});
     return r;
 }
@@ -728,6 +826,12 @@ bool GenericSound::get_field(const std::string &field, unsigned int from, unsign
     if (field == "muted")   { out.values.push_back(m_muted?1:0);    return true; }
     if (field == "active")  { out.values.push_back(m_initialized?1:0); return true; }
     if (field == "channels") { out.values.push_back(m_channels); return true; }
+    // In decimal whatever the radix of the machine: Hz
+    if (field == "sample_rate" || field == "filter") {
+        out.numeric = false;
+        out.text = std::to_string(field == "sample_rate" ? m_sample_rate : (m_lpf_on ? (unsigned int)m_lpf_coutoff : 0u));
+        return true;
+    }
     //Whether the device says its own level moves between writes. A device that
     //cannot tell stays at 1; the УК-НЦ works it out from its register, and if
     //a restored state left it at 0 while a tone is on, the mixer would hold a
@@ -781,11 +885,12 @@ emulator::Result GenericSound::send_command(const std::string &command, const st
 
     // record("file.wav") starts writing the output to a file, record() stops
     // and writes it. With an audio device the file has its rate; without one
-    // (--no-sound) the samples are made for the file alone, at 44100 Hz
+    // (--no-sound) the samples are made for the file alone, at 44100 Hz or the
+    // rate the window forces
     if (command == "record") {
         if (!p.empty() && !p[0].empty()) {
             if (!m_pipeline) {
-                if (!m_initialized) m_sample_rate = 44100;
+                if (!m_initialized) m_sample_rate = capture_rate();
                 setup_pipeline();
             }
             m_capture_file = p[0];
@@ -808,6 +913,16 @@ emulator::Result GenericSound::send_command(const std::string &command, const st
 
     if (command == "latency") {
         set_latency((p.empty() || p[0].empty()) ? 0 : parse_numeric_value(p[0]));
+        return emulator::Result::ok();
+    }
+
+    if (command == "sample_rate") {
+        set_sample_rate((p.empty() || p[0].empty()) ? 0 : parse_numeric_value(p[0]));
+        return emulator::Result::ok();
+    }
+
+    if (command == "filter") {
+        set_filter((p.empty() || p[0].empty()) ? 0 : parse_numeric_value(p[0]));
         return emulator::Result::ok();
     }
 

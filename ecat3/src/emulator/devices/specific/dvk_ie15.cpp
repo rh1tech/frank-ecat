@@ -466,6 +466,9 @@ void IE15IO::reset(bool cold)
     m_video = m_cursor = m_short_beep = m_status_off = m_lat = m_fl7 = false;
     if (m_keyboard != nullptr) m_keyboard->follow_ruslat(m_lat);
     m_pos = m_line = 0;
+#ifdef ECAT_EMBEDDED
+    m_quiet = false;
+#endif
     m_line_drawn = false;
     m_marker = false;
     m_line_on = false;
@@ -733,6 +736,10 @@ void IE15IO::clock(unsigned int counter)
         m_line_drawn = false;
         if (++m_line == IE15_TOTAL_LINES) m_line = 0;
     }
+#ifdef ECAT_EMBEDDED
+    m_edge = m_line_drawn ? IE15_LINE_TICKS : IE15_HBLANK_TICKS;
+    m_quiet = m_beep_left == 0 && !m_tx_busy && m_feed.empty() && m_held.empty() && m_scan_left == 0;
+#endif
 }
 
 unsigned int IE15IO::read_flag(unsigned int n)
@@ -830,11 +837,17 @@ void IE15IO::set_value(unsigned int address, unsigned int value, MAYBE_UNUSED bo
             m_tx_char = (uint8_t)value;
             m_tx_busy = true;
             m_tx_left = char_ticks();
+#ifdef ECAT_EMBEDDED
+            m_quiet = false;
+#endif
             return;
         case 010:
             m_bells++;
             m_beep_left = (uint64_t)m_system_clock * (m_short_beep ? 15 : 40) / 100;
             m_beep_phase = 0;
+#ifdef ECAT_EMBEDDED
+            m_quiet = false;
+#endif
             return;
         case 014: m_speed = value & 7; return;
         case 015: m_kb_ready = false; return;
@@ -976,6 +989,9 @@ emulator::Result IE15IO::load_state(const StateReader &r)
     m_kb_ready = m_kb_on = false;
     m_scan_left = 0;
     m_held.clear();
+#ifdef ECAT_EMBEDDED
+    m_quiet = false;
+#endif
     m_keys_held.store(0, std::memory_order_relaxed);
     r.u("received", m_received);
     r.u("sent", m_sent);
@@ -998,6 +1014,9 @@ emulator::Result IE15IO::send_command(const std::string &command, const std::str
         const std::string text = decode_send_text(p.empty() ? std::string() : p[0]);
         if (m_feed.empty() && !text.empty()) m_feed_left = char_ticks();
         for (size_t i = 0; i < text.size(); i++) m_feed.push_back((uint8_t)text[i]);
+#ifdef ECAT_EMBEDDED
+        m_quiet = false;
+#endif
         return emulator::Result::ok();
     }
     return AddressableDevice::send_command(command, parameters);
