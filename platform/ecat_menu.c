@@ -67,7 +67,7 @@ static const char *version_text(void) { return "v" ECAT_VERSION "  \xC2\xB7  " B
 static const char *output_text(void)
 {
     static char buf[48];
-    const frank_timing_t *t = frank_video_cur_timing();
+    const frank_timing_t *t = ecat_video_machine_timing();
     const unsigned hz = frank_timing_refresh_mhz(t);
     snprintf(buf, sizeof(buf), "%ux%u, %u.%02u Hz, %s", t->h_active, t->v_active, hz / 1000, hz % 1000 / 10,
              frank_video_output() == FRANK_VIDEO_OUTPUT_VGA ? "VGA" : "HDMI");
@@ -164,7 +164,7 @@ static const si_item_t picture[] = {
              "green and blue stripes."},
     {"Scanlines", SI_INT, 0, 10, .visible = crt_on, .var = &V.crt_strength,
      .help = "How dark the lines are."},
-    {"Output", SI_INFO, .text = output_text, .help = "What the monitor gets."},
+    {"Output", SI_INFO, .text = output_text, .help = "What the monitor gets with the machine on it; the menus are 640x480."},
 };
 
 static const si_item_t sound[] = {

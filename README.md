@@ -6,7 +6,11 @@ on the [FRANK](https://rh1.tech/projects/frank) boards, the
 8 MB of PSRAM, with HDMI or VGA, a USB or PS/2 keyboard, gamepads, and disk and
 tape images on a microSD card.
 
-![БК0010-01 at its prompt](screenshots/bk.png)
+| | |
+|---|---|
+| ![Welcome screen](screenshots/welcome.png) | ![File browser (F11)](screenshots/files.png) |
+| ![The menu (F12)](screenshots/menu.png) | ![Settings](screenshots/settings.png) |
+| ![БК0010-01 with ANDOS](screenshots/bk.png) | ![Агат-9](screenshots/agat.png) |
 
 The emulation is [eCat3](https://github.com/Ptr314/ecat3) by Mikhail Revzin, a
 universal emulator of the computers of the USSR and its neighbours, compiled
@@ -22,7 +26,9 @@ one firmware, with its configurations and ROMs built into flash.
 - both cores of the RP2350 where one is not enough (ДВК, УК-НЦ, МС 0585, Поиск)
 - a welcome screen with the machine turning on its drawing sheet, and menus
   over the paused machine, in 640x480
-- a CRT look: scanlines, and an aperture grille (not on M1 and Z0 HDMI)
+- a CRT look: scanlines, and an aperture grille (not on M1 and Z0 HDMI; scanlines
+  only on VGA). It takes time from the machines that need both cores: УК-НЦ runs
+  at 5.9 MHz with the scanlines and 4.3 with the grille
 
 ## Machines
 
@@ -40,9 +46,12 @@ one firmware, with its configurations and ROMs built into flash.
 | `unior` | Юниор ФВ-6506, Арго ФВ-6511 |
 | `pravetz` | Правец-82, -8М, -8А, -8А (full), -8С (Apple II), Правец-8Д (Oric) |
 
-Most machines run at full speed. Three run close to it: ДВК-4 at about 90%
-(4.9 of 5.5 MHz), УК-НЦ at 85-100% in a fast mode (RT-11 boots from its disk),
-and МС 0585 at 65-85% while it loads.
+Most machines run at full speed. These come close: Поиск-1 at 90-100% (of its
+5 MHz), ДВК-4 at about 85% (4.6 of 5.5 MHz), and МС 0585 at 85-95% while it
+starts (of 6.67 MHz; about 70% with the МС 1702). On M1 and Z0 HDMI, where the
+processor makes more of the picture, УК-НЦ runs at 75-80% of its 8 MHz and
+МС 0585 at 75-90% (about 60% with the МС 1702). МС 0585 tests itself for over a
+minute before it shows anything.
 
 ## Hardware
 

@@ -620,24 +620,14 @@ void E85Display::render_line(unsigned int line)
     render_line_unlocked(line);
 }
 
-// Уровни страницы вдоль строки: разрешение 1024, 512 или 256 точек даёт 2, 4 или
-// 16 градаций. Младший разряд группы левее (Xhomer пишет так же), 0 - тёмная
-static void plane_levels(const uint16_t * words, unsigned int resolution, uint8_t * out)
+// Уровень точки k слова страницы: разрешение 1024, 512 или 256 точек даёт 2, 4
+// или 16 градаций, 3 - страница погашена. Младший разряд группы левее (Xhomer
+// пишет так же), 0 - тёмная
+static inline unsigned int plane_level(unsigned int w, unsigned int k, unsigned int resolution)
 {
-    if (resolution == 3) {
-        memset(out, 0, 1024);
-        return;
-    }
+    static const uint8_t scale[3] = {15, 5, 1};
     const unsigned int bits = 1u << resolution;
-    const unsigned int mask = (1u << bits) - 1;
-    const unsigned int scale = 15 / mask;
-    for (unsigned int i = 0; i < E85Video::LINE_WORDS; i++) {
-        const unsigned int w = words[i];
-        for (unsigned int k = 0; k < 16; k += bits) {
-            const uint8_t level = (uint8_t)(((w >> k) & mask) * scale);
-            for (unsigned int n = 0; n < bits; n++) *out++ = level;
-        }
-    }
+    return ((w >> (k & ~(bits - 1))) & ((1u << bits) - 1)) * scale[resolution];
 }
 
 void E85Display::render_line_unlocked(unsigned int line)
@@ -656,9 +646,15 @@ void E85Display::render_line_unlocked(unsigned int line)
 
     if (!m_video->expansion()) {
         // Монохромный выход НВ1
-        uint8_t levels[1024];
-        plane_levels(blue, (m_video->rud1() >> 3) & 3, levels);
-        for (unsigned int i = 0; i < 1024; i++) *p++ = color(levels[i] * 0x111);
+        const unsigned int res = (m_video->rud1() >> 3) & 3;
+        const ecat_pixel_t dark = color(0);
+        for (unsigned int i = 0; i < E85Video::LINE_WORDS; i++) {
+            const unsigned int w = res == 3 ? 0 : blue[i];
+            if (w == 0)
+                for (unsigned int k = 0; k < 16; k++) *p++ = dark;
+            else
+                for (unsigned int k = 0; k < 16; k++) *p++ = color(plane_level(w, k, res) * 0x111);
+        }
         return;
     }
 
@@ -680,11 +676,22 @@ void E85Display::render_line_unlocked(unsigned int line)
         return;
     }
 
-    uint8_t lr[1024], lg[1024], lb[1024];
-    plane_levels(red, (m_video->rud2() >> 11) & 3, lr);
-    plane_levels(green, (m_video->rud2() >> 3) & 3, lg);
-    plane_levels(blue, (m_video->rud1() >> 3) & 3, lb);
-    for (unsigned int i = 0; i < 1024; i++) *p++ = color((lr[i] << 8) | (lg[i] << 4) | lb[i]);
+    // Словами по 16 точек: экран большей частью тёмный, и пустые слова не
+    // раскладываются на точки вовсе
+    const unsigned int rr = (m_video->rud2() >> 11) & 3, rg = (m_video->rud2() >> 3) & 3, rb = (m_video->rud1() >> 3) & 3;
+    const ecat_pixel_t dark = color(0);
+    for (unsigned int i = 0; i < E85Video::LINE_WORDS; i++) {
+        const unsigned int r = rr == 3 ? 0 : red[i], g = rg == 3 ? 0 : green[i], b = rb == 3 ? 0 : blue[i];
+        if ((r | g | b) == 0) {
+            for (unsigned int k = 0; k < 16; k++) *p++ = dark;
+            continue;
+        }
+        for (unsigned int k = 0; k < 16; k++) {
+            const unsigned int lr = r ? plane_level(r, k, rr) : 0, lg = g ? plane_level(g, k, rg) : 0;
+            const unsigned int lb = b ? plane_level(b, k, rb) : 0;
+            *p++ = color((lr << 8) | (lg << 4) | lb);
+        }
+    }
 }
 
 std::vector<DeviceFieldInfo> E85Display::get_device_fields()

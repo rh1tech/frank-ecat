@@ -148,7 +148,7 @@ endforeach()
 set_source_files_properties(${PICO_SDK_PATH}/src/common/pico_time/time.c PROPERTIES
     COMPILE_OPTIONS "-DECAT_FOR_TIME_C;-include;${CMAKE_CURRENT_SOURCE_DIR}/platform/usb_sram.h")
 
-# the aperture grille: HSTX's line builder, for 1.5 KB
+# the aperture grille: HSTX's, built by platform/ecat_video.c
 if(FRANK_VIDEO_OUT STREQUAL "vga" OR FRANK_HDMI_BACKEND STREQUAL "pio")
     set(ECAT_GRILLE 0)
 else()
@@ -201,7 +201,7 @@ function(ecat_add_firmware family)
         ECAT_VERSION="${FRANK_ECAT_VERSION}" ECAT_BOARD_ID="${FRANK_BOARD}"
         ECAT_VIDEO_PIO=${ECAT_VIDEO_PIO}
         ECAT_SURFACE_W=${surface_w} ECAT_SURFACE_H=${surface_h}
-        FRANK_VIDEO_MAX_W=${ECAT_MAX_W} FRANK_VIDEO_GRILLE=${ECAT_GRILLE}
+        FRANK_VIDEO_MAX_W=${ECAT_MAX_W} ECAT_GRILLE=${ECAT_GRILLE}
         ECAT_AUDIO_RATE=32000
         PICO_USE_STACK_GUARDS=1 PICO_MALLOC_PANIC=0)
     target_link_libraries(${target} ecat_core

@@ -303,6 +303,8 @@ E85Kngmd::clock
 E85Comm::clock
 Am9519::*
 i8051::*
+FDD::clock
+DWController::clock
 
 @ poisk
 # Поиск-1: the 8088 and the CGA-like display
