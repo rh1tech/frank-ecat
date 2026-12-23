@@ -17,50 +17,50 @@
       "excerpt": "Eleven families of Soviet and Eastern Bloc computers.",
       "summary": "Soviet and Eastern Bloc computers: Agat, BK, DVK, Elektronika 85, Irisha, Orion-128, Poisk, Pravetz, Radio-86RK, UKNC and Junior. Each family is a separate file with its ROMs built in. Based on eCat3 by Mikhail Revzin.",
       "highlights": [
-        "Eleven families, from the BK-0010 to the UKNC.",
-        "Picture and sound over HDMI, USB keyboard.",
+        "Eleven files, one for each family of computers.",
+        "Hold a key at power-on to pick the model.",
         "Disk and tape images from the SD card.",
-        "A key pressed at power-on picks the model."
+        "Picture and sound over HDMI, USB keyboard."
       ]
     },
     "ru": {
       "excerpt": "Одиннадцать семейств советских компьютеров и машин соцлагеря.",
       "summary": "Советские компьютеры и машины соцлагеря: Агат, БК, ДВК, Электроника 85, Ириша, Орион-128, Поиск, Правец, Радио-86РК, УКНЦ и Юниор. Каждое семейство — отдельный файл, ПЗУ уже внутри. В основе eCat3 Михаила Ревзина.",
       "highlights": [
-        "Одиннадцать семейств, от БК-0010 до УКНЦ.",
-        "Картинка и звук по HDMI, USB-клавиатура.",
+        "Одиннадцать файлов — по одному на каждое семейство.",
+        "Модель выбирают клавишей при включении.",
         "Образы дисков и кассет с SD-карты.",
-        "Модель выбирают клавишей при включении."
+        "Картинка и звук по HDMI, клавиатура USB."
       ]
     },
     "uk": {
       "excerpt": "Одинадцять родин радянських комп’ютерів і машин соцтабору.",
       "summary": "Радянські комп’ютери та машини соцтабору: Агат, БК, ДВК, Електроніка 85, Іриша, Оріон-128, Поіск, Правец, Радіо-86РК, УКНЦ і Юніор. Кожна родина — окремий файл, ПЗП уже всередині. В основі eCat3 Михайла Ревзіна.",
       "highlights": [
-        "Одинадцять родин, від БК-0010 до УКНЦ.",
-        "Зображення і звук через HDMI, USB-клавіатура.",
+        "Одинадцять файлів — по одному на кожне сімейство.",
+        "Модель обирають клавішею під час увімкнення.",
         "Образи дисків і касет із SD-картки.",
-        "Модель обирають клавішею під час увімкнення."
+        "Зображення і звук через HDMI, клавіатура USB."
       ]
     },
     "be": {
       "excerpt": "Адзінаццаць сем’яў савецкіх камп’ютараў і машын сацлагера.",
       "summary": "Савецкія камп’ютары і машыны сацлагера: Агат, БК, ДВК, Электроніка 85, Ірыша, Арыён-128, Поіск, Правец, Радыё-86РК, УКНЦ і Юніор. Кожная сям’я — асобны файл, ПЗП ужо ўнутры. У аснове eCat3 Міхаіла Рэўзіна.",
       "highlights": [
-        "Адзінаццаць сем’яў, ад БК-0010 да УКНЦ.",
-        "Выява і гук праз HDMI, USB-клавіятура.",
+        "Адзінаццаць файлаў — па адным на кожнае сямейства.",
+        "Мадэль выбіраюць клавішай пры ўключэнні.",
         "Вобразы дыскаў і касет з SD-карткі.",
-        "Мадэль выбіраюць клавішай пры ўключэнні."
+        "Выява і гук праз HDMI, клавіятура USB."
       ]
     },
     "de": {
       "excerpt": "Elf Computerfamilien aus der Sowjetunion und dem Ostblock.",
       "summary": "Computer aus der Sowjetunion und dem Ostblock: Agat, BK, DWK, Elektronika 85, Irischa, Orion-128, Poisk, Prawez, Radio-86RK, UKNZ und Junior. Jede Familie ist eine eigene Datei, die ROMs sind schon drin. Basiert auf eCat3 von Michail Rewsin.",
       "highlights": [
-        "Elf Familien, vom BK-0010 bis zum UKNZ.",
-        "Bild und Ton über HDMI, USB-Tastatur.",
+        "Elf Dateien, eine für jede Computerfamilie.",
+        "Eine Taste beim Einschalten wählt das Modell.",
         "Disketten- und Kassetten-Images von der SD-Karte.",
-        "Das Modell wählst du beim Einschalten mit einer Taste."
+        "Bild und Ton über HDMI, USB-Tastatur."
       ]
     }
   },
