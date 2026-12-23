@@ -9,7 +9,7 @@
 #define CALLBACK_NMI    1
 #define CALLBACK_INT    2
 
-#ifndef EXTERNAL_Z80
+#if !defined(EXTERNAL_Z80) && !defined(ECAT_Z80_CORE)
 
 //----------------------- Library wrapper -----------------------------------
 z80Core::z80Core(z80 * emulator_device):
@@ -73,7 +73,10 @@ z80::z80(InterfaceManager *im, EmulatorConfigDevice *cd):
     , i_m1(this, im, 1, "m1", MODE_W)
     , i_io_address(this, im, 16, "io_address", MODE_W)
 {
-#ifndef EXTERNAL_Z80
+#ifdef ECAT_Z80_CORE
+    core = new z80fast(this);
+    m_runs = true;
+#elif !defined(EXTERNAL_Z80)
     core = new z80Core(this);
 #else
     core_ext = new Z80(readByte, writeByte, inPort, outPort, this);
@@ -86,7 +89,9 @@ z80::z80(InterfaceManager *im, EmulatorConfigDevice *cd):
 
 z80::~z80()
 {
-#ifndef EXTERNAL_Z80
+#ifdef ECAT_Z80_CORE
+    delete core;
+#elif !defined(EXTERNAL_Z80)
     //The core's destructor is virtual, the cast is not needed
     delete static_cast<z80Core*>(core);
 #else
@@ -284,6 +289,16 @@ unsigned int z80::execute()
     return cycles;
 }
 
+#ifdef ECAT_Z80_CORE
+unsigned int z80::execute_run(unsigned int limit)
+{
+    if (!reset_mode && m_debug == DEBUG_OFF && m_hold_cycles == 0) return core->run(limit, true);
+    const unsigned int cycles = execute();
+    if (cycles > 0) im->dm->add_pending(m_domain, cycles);
+    return cycles;
+}
+#endif
+
 //Every register get_registers() shows, by the same name
 void z80::set_context_value(const std::string &name, unsigned int value)
 {
@@ -382,7 +397,9 @@ bool z80::stack_address(int i, unsigned int &address)
 
 bool z80::waiting()
 {
-#ifndef EXTERNAL_Z80
+#ifdef ECAT_Z80_CORE
+    return core->halted();
+#elif !defined(EXTERNAL_Z80)
     return core->get_context()->halted;
 #else
     return false;

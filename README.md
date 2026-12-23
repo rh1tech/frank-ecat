@@ -180,6 +180,8 @@ The emulator
 - **Mikhail Revzin**: [eCat3](https://github.com/Ptr314/ecat3), the
   emulator, its machine configurations and ROM sets, and
   [dsk_tools](https://github.com/Ptr314/dsk_tools)
+- [z80-core](https://github.com/rh1tech/z80-core): the Z80 of the Орион-128 and the Арго, in
+  assembly (`-DECAT_Z80=ECAT`: eCat3's own)
 
 Libraries and drivers
 - [frank-sdk](https://github.com/rh1tech/frank-sdk): the boards, video, sound,

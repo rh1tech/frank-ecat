@@ -53,6 +53,7 @@ set(ECAT_CORE_SOURCES
     emulator/devices/cpu/i8086.h emulator/devices/cpu/i8086.cpp
     emulator/devices/cpu/vm1_timing.h emulator/devices/cpu/vm1_timing.cpp emulator/devices/cpu/vm1_timing_table.inc
     emulator/devices/cpu/z80.h emulator/devices/cpu/z80.cpp
+    emulator/devices/cpu/z80fast.h emulator/devices/cpu/z80fast.cpp emulator/devices/cpu/z80fast_core.c
     emulator/devices/cpu/ie15.h emulator/devices/cpu/ie15.cpp
     emulator/devices/cpu/cpu_utils.h
 

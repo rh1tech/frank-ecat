@@ -1,0 +1,4 @@
+z80-core (rh1tech, GPL-3.0-or-later, unchanged, the version after commit f112411).
+Its options used here: Z80_LIVE and Z80_ALIGN4 (see z80_layout.h). z80_run_m33.S is the
+RP2350's, z80_run.c the desktop's. Options: z80_config.h. Used by
+../../emulator/devices/cpu/z80fast.cpp, with ECAT_EMBEDDED only.

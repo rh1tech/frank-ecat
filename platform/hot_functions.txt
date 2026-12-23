@@ -130,8 +130,14 @@ AddressableDevice::set_value_word
 
 @ orion unior
 # Z80 (Орион-128 Z80 Card II)
+z80_core_run
+z80_core_accept
+ecat_z80_*
+z80fast::*
+drop_pages
 z80core::*
 z80::execute
+z80::execute_run
 z80::read_mem
 z80::write_mem
 z80::read_port

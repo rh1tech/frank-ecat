@@ -105,8 +105,8 @@ static bool model_ok(int v) { return v < (int)machine_count(); }
 static const char *const audio_opts[] = {"Auto", "I2S DAC", "PWM", "HDMI"};
 static bool audio_ok(int v) { return settings_output_available(v); }
 
-static const int cpu_mhz[] = {252, 378, 504};
-static const char *const cpu_opts[] = {"252 MHz", "378 MHz", "504 MHz"};
+static const int cpu_mhz[] = {378, 504};
+static const char *const cpu_opts[] = {"378 MHz", "504 MHz"};
 static bool cpu_ok(int v) { return settings_cpu_fits(cpu_mhz[v]); }
 static int get_cpu(void) { return V_clk.cpu >= 500 ? 2 : V_clk.cpu >= 378 ? 1 : 0; }
 static void set_cpu(int v) { V_clk.cpu = cpu_mhz[v]; }
