@@ -7,6 +7,7 @@
 
 #include "emulator/core.h"
 
+#include "emulator/devices/cpu/z80fast.h"     //ECAT_Z80_CORE
 #ifndef EXTERNAL_Z80
 #include "emulator/devices/cpu/z80core.h"
 #else
@@ -17,7 +18,7 @@
 
 class z80;
 
-#ifndef EXTERNAL_Z80
+#if !defined(EXTERNAL_Z80) && !defined(ECAT_Z80_CORE)
 //Library wrapper
 class z80Core: public z80core
 {
@@ -47,7 +48,10 @@ private:
     //клавиатуры, а сам порт декодирует только младший байт
     Interface i_io_address;
 
-#ifndef EXTERNAL_Z80
+#ifdef ECAT_Z80_CORE
+    friend class z80fast;
+    z80fast * core;
+#elif !defined(EXTERNAL_Z80)
     z80core * core;
 #else
     Z80 * core_ext;
@@ -63,6 +67,9 @@ public:
     ~z80();
     virtual void reset(bool cold) override;
     virtual unsigned int execute() override;
+#ifdef ECAT_Z80_CORE
+    unsigned int execute_run(unsigned int limit) override;
+#endif
     virtual unsigned int read_mem(unsigned int address) override;
     virtual void write_mem(unsigned int address, unsigned int data) override;
     virtual unsigned int read_port(unsigned int address);

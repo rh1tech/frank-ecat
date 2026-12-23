@@ -1120,6 +1120,11 @@ public:
     emulator::Result load_config(SystemData *sd) override;
     virtual unsigned int execute() = 0;
 #ifdef ECAT_EMBEDDED
+    //A processor that runs many instructions a call, on a machine with one
+    //(Emulator::timer_proc()): until at least `limit` cycles have run or the batch
+    //is cut, the cycles added to what the devices are owed (add_pending())
+    bool m_runs = false;
+    virtual unsigned int execute_run(unsigned int limit) { (void)limit; return 0; }
     //Instructions until at least `limit` cycles have run, the domain's devices
     //clocked on the way as Emulator::run_partition() would between execute()
     //calls (a batch of `budget` cycles at a time). A processor whose execute()

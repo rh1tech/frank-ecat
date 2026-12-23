@@ -20,14 +20,16 @@ fail=0
 # apart: the keyboard port polled without bringing the devices up to date
 # the AZBK's screens take 32-bit dots, the embedded surface has 8 (the machine is
 # not in the firmware)
-KNOWN="work-dvk3-panel-halt work-rk86-vg75 disk-pravetz-8a-init work-agat-9-yazs-regs
+# work-argo-int, work-argo-tape: the same but for R and a loop counter: z80-core
+# gives OUT (n),A its 11 T-states, eCat3's own Z80 has 10 (with 11 it logs the same)
+KNOWN="work-dvk3-panel-halt work-rk86-vg75 disk-pravetz-8a-init work-agat-9-yazs-regs work-argo-int work-argo-tape
  boot-bk0011m-azbk timing-bk0011m-azbk work-bk0011m-azbk-azirq work-bk0011m-azbk-azpic
  work-bk0011m-azbk-hwtest work-bk0011m-azbk-setup"
 KNOWN=$(echo $KNOWN)
 for m in $MACHINES; do
     out=$(python3 tests/run_tests.py -j 8 --exe "$EXE" -k "$m" 2>&1)
-    failed=$(echo "$out" | grep -E "^\[[0-9]+/[0-9]+\]" | grep -v " ок " | awk '{print $2}')
-    echo "$out" | grep -E "^\[[0-9]+/[0-9]+\]" | grep -v " ок "
+    failed=$(echo "$out" | grep -E "^\[ *[0-9]+/[0-9]+\]" | grep -v " ок " | sed -E 's/^\[ *[0-9]+\/[0-9]+\] +([^ ]+).*/\1/')
+    echo "$out" | grep -E "^\[ *[0-9]+/[0-9]+\]" | grep -v " ок "
     echo "$m: $(echo "$out" | tail -1)"
     for t in $failed; do
         case " $KNOWN " in

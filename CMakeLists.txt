@@ -52,8 +52,8 @@ if(FRANK_HDMI_BACKEND MATCHES "^(lut|murm)$")
     message(FATAL_ERROR "frank-ecat: FRANK_HDMI_BACKEND is hstx or pio")
 endif()
 
-# These processors emulated a cycle at a time need the 504 MHz; the Fruit Jam's
-# own default is 252
+# These processors emulated a cycle at a time need the 504 MHz, not the Fruit
+# Jam's own default
 if(FRANK_BOARD STREQUAL "AF" AND NOT DEFINED FRANK_CPU_MHZ)
     set(FRANK_CPU_MHZ 504)
     set(FRANK_VREG VREG_VOLTAGE_1_65)

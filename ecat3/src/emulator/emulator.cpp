@@ -2184,7 +2184,18 @@ void Emulator::timer_proc(uint64_t time_ticks)
                 }
                 unsigned int run = 0;
                 dm->m_batch_cut = false;
-                while (true) {
+                while (d.cpu->m_runs) {
+                    unsigned int limit = budget > run ? budget - run : 1;
+                    const uint64_t left = target - d.norm;
+                    if (left < (uint64_t)limit * d.scale) limit = (unsigned int)((left + d.scale - 1) / d.scale);
+                    const unsigned int c = d.cpu->execute_run(limit);
+                    if (c == 0) break;
+                    run += c;
+                    d.norm += (uint64_t)c * d.scale;
+                    clock_counter += c;
+                    if (run >= budget || d.norm >= target || dm->m_batch_cut) break;
+                }
+                while (!d.cpu->m_runs) {
                     const unsigned int c = d.cpu->execute();
                     if (c == 0) break;
                     run += c;

@@ -44,7 +44,19 @@ set(ECAT_VERSION ${ECAT3_VERSION})
 configure_file(${ECAT3_SRC}/globals.h.in ${CMAKE_CURRENT_BINARY_DIR}/ecat3_gen/globals.h @ONLY NEWLINE_STYLE LF)
 set(PROJECT_NAME ${PROJECT_NAME_SAVED})
 
+# the Z80: z80-core in assembly (ecat3/src/libs/z80_core), or eCat3's own
+set(ECAT_Z80 "CORE" CACHE STRING "Z80: CORE or ECAT")
+if(ECAT_Z80 STREQUAL "CORE")
+    list(APPEND ECAT_CORE_FW_SOURCES ${ECAT3_SRC}/libs/z80_core/z80_run_m33.S)
+    list(FILTER ECAT_CORE_FW_SOURCES EXCLUDE REGEX "/z80core\\.cpp")
+endif()
+
 add_library(ecat_core OBJECT ${ECAT_CORE_FW_SOURCES} ${DSK_TOOLS_CORE_SOURCES})
+if(NOT ECAT_Z80 STREQUAL "CORE")
+    target_compile_definitions(ecat_core PUBLIC ECAT_Z80_OLD)
+endif()
+set_source_files_properties(${ECAT3_SRC}/libs/z80_core/z80_run_m33.S PROPERTIES
+    COMPILE_DEFINITIONS "Z80_CONFIG_H=\"z80_config.h\"")
 target_include_directories(ecat_core PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/ecat3_gen
     ${ECAT3_SRC}

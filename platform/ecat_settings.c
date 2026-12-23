@@ -44,7 +44,7 @@ bool settings_output_available(int out)
  * memories' tops the board's */
 bool settings_cpu_fits(int mhz)
 {
-    if (mhz != 252 && mhz != 378 && mhz != 504) return false;   /* 1024x768, and 32000 Hz sound, at these */
+    if (mhz != 378 && mhz != 504) return false;   /* 1024x768, and 32000 Hz sound, at these */
 #if FRANK_VIDEO_OUT_VGA || ECAT_VIDEO_PIO || FRANK_USB_HOST == 2
     if (mhz == 378) return false;
 #endif
@@ -144,7 +144,7 @@ static FRESULT write_settings(bool trying)
 bool settings_save(void) { return write_settings(false) == FR_OK; }
 
 /* False when they could not be saved. The image's own clocks are stored as
- * "none", so a 504 MHz image flashed later runs at 504, not at a 252 saved
+ * "none", so a 504 MHz image flashed later runs at 504, not at a 378 saved
  * here. */
 bool settings_save_clocks(ecat_clocks_t c)
 {
