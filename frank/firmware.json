@@ -15,7 +15,7 @@
   "text": {
     "en": {
       "excerpt": "Eleven families of Soviet and Eastern Bloc computers.",
-      "summary": "Soviet and Eastern Bloc computers: Agat, BK, DVK, Elektronika 85, Irisha, Orion-128, Poisk, Pravetz, Radio-86RK, UKNC and Junior. Each family is a separate file with its ROMs built in. Based on eCat3 by Mikhail Revzin.",
+      "summary": "Soviet and Eastern Bloc computers: Agat, BK, DVK, Elektronika 85, Irisha, Orion-128, Poisk, Pravetz, Radio-86RK, UKNC and Junior. Each family is a separate file with its ROMs built in; the Pravetz ones need theirs on the card. Based on eCat3 by Mikhail Revzin.",
       "highlights": [
         "Eleven files, one for each family of computers.",
         "Hold a key at power-on to pick the model.",
@@ -25,7 +25,7 @@
     },
     "ru": {
       "excerpt": "Одиннадцать семейств советских компьютеров и машин соцлагеря.",
-      "summary": "Советские компьютеры и машины соцлагеря: Агат, БК, ДВК, Электроника 85, Ириша, Орион-128, Поиск, Правец, Радио-86РК, УКНЦ и Юниор. Каждое семейство — отдельный файл, ПЗУ уже внутри. В основе eCat3 Михаила Ревзина.",
+      "summary": "Советские компьютеры и машины соцлагеря: Агат, БК, ДВК, Электроника 85, Ириша, Орион-128, Поиск, Правец, Радио-86РК, УКНЦ и Юниор. Каждое семейство — отдельный файл, ПЗУ уже внутри; для Правеца они нужны на карте. В основе eCat3 Михаила Ревзина.",
       "highlights": [
         "Одиннадцать файлов — по одному на каждое семейство.",
         "Модель выбирают клавишей при включении.",
@@ -35,7 +35,7 @@
     },
     "uk": {
       "excerpt": "Одинадцять родин радянських комп’ютерів і машин соцтабору.",
-      "summary": "Радянські комп’ютери та машини соцтабору: Агат, БК, ДВК, Електроніка 85, Іриша, Оріон-128, Поіск, Правец, Радіо-86РК, УКНЦ і Юніор. Кожна родина — окремий файл, ПЗП уже всередині. В основі eCat3 Михайла Ревзіна.",
+      "summary": "Радянські комп’ютери та машини соцтабору: Агат, БК, ДВК, Електроніка 85, Іриша, Оріон-128, Поіск, Правец, Радіо-86РК, УКНЦ і Юніор. Кожна родина — окремий файл, ПЗП уже всередині; для Правеця вони потрібні на картці. В основі eCat3 Михайла Ревзіна.",
       "highlights": [
         "Одинадцять файлів — по одному на кожне сімейство.",
         "Модель обирають клавішею під час увімкнення.",
@@ -45,7 +45,7 @@
     },
     "be": {
       "excerpt": "Адзінаццаць сем’яў савецкіх камп’ютараў і машын сацлагера.",
-      "summary": "Савецкія камп’ютары і машыны сацлагера: Агат, БК, ДВК, Электроніка 85, Ірыша, Арыён-128, Поіск, Правец, Радыё-86РК, УКНЦ і Юніор. Кожная сям’я — асобны файл, ПЗП ужо ўнутры. У аснове eCat3 Міхаіла Рэўзіна.",
+      "summary": "Савецкія камп’ютары і машыны сацлагера: Агат, БК, ДВК, Электроніка 85, Ірыша, Арыён-128, Поіск, Правец, Радыё-86РК, УКНЦ і Юніор. Кожная сям’я — асобны файл, ПЗП ужо ўнутры; для Правеца яны патрэбныя на картцы. У аснове eCat3 Міхаіла Рэўзіна.",
       "highlights": [
         "Адзінаццаць файлаў — па адным на кожнае сямейства.",
         "Мадэль выбіраюць клавішай пры ўключэнні.",
@@ -55,7 +55,7 @@
     },
     "de": {
       "excerpt": "Elf Computerfamilien aus der Sowjetunion und dem Ostblock.",
-      "summary": "Computer aus der Sowjetunion und dem Ostblock: Agat, BK, DWK, Elektronika 85, Irischa, Orion-128, Poisk, Prawez, Radio-86RK, UKNZ und Junior. Jede Familie ist eine eigene Datei, die ROMs sind schon drin. Basiert auf eCat3 von Michail Rewsin.",
+      "summary": "Computer aus der Sowjetunion und dem Ostblock: Agat, BK, DWK, Elektronika 85, Irischa, Orion-128, Poisk, Prawez, Radio-86RK, UKNZ und Junior. Jede Familie ist eine eigene Datei, die ROMs sind schon drin; die des Prawez gehören auf die Karte. Basiert auf eCat3 von Michail Rewsin.",
       "highlights": [
         "Elf Dateien, eine für jede Computerfamilie.",
         "Eine Taste beim Einschalten wählt das Modell.",
@@ -84,7 +84,7 @@
     {
       "id": "ecat-agat",
       "title": "Agat (eCat)",
-      "description": "Agat-7 and Agat-9, the Soviet Apple II relatives, with their 140 KB and 840 KB disk drives. Emulated by eCat3; ROMs are built in.",
+      "description": "Agat-7 and Agat-9, the Soviet Apple II relatives, with their 140 KB and 840 KB disk drives. Emulated by eCat3; ROMs are built in, except the 140 KB drive's (see the README).",
       "controls": "USB keyboard. F11: file browser, F12: settings; a key at power-on picks the model.",
       "cover": "covers/ecat-agat.png",
       "coverCredit": {
@@ -162,7 +162,7 @@
     {
       "id": "ecat-pravetz",
       "title": "Pravetz (eCat)",
-      "description": "The Bulgarian Pravetz-82, -8M, -8A and -8C (Apple II) and the Pravetz-8D (Oric). Emulated by eCat3; ROMs are built in.",
+      "description": "The Bulgarian Pravetz-82, -8M, -8A and -8C (Apple II) and the Pravetz-8D (Oric). Emulated by eCat3. Their ROMs go on the card: see the README.",
       "controls": "USB keyboard. F11: file browser, F12: settings; a key at power-on picks the model.",
       "cover": "covers/ecat-pravetz.png",
       "coverCredit": {

@@ -78,7 +78,8 @@ Each needs an RP2350 with 8 MB of PSRAM. The board's pins and drivers are
 ## Installing
 
 1. Take the release's ZIP for your board and output, for example
-   `frank_ecat_m2_hdmi_2_00.zip`, and from it the family you want. Hold
+   `frank_ecat_m2_hdmi_2_00.zip`, and from it the family you want (each
+   UF2 is there on its own too: `m2_frank-ecat-bk_hdmi_2_00.uf2`). Hold
    BOOTSEL, plug the board in, and copy the UF2 to the RP2350 drive (or
    `picotool load -x FILE.uf2`).
 2. Unpack `frank-ecat-sdcard_2_00.zip` onto a FAT32 microSD card. It has

@@ -17,6 +17,9 @@
 # Output, in release/, all at 504 MHz:
 #   frank_ecat_<board>_<video>_A_BB.zip   the eleven families' UF2s for a board:
 #                                         HDMI on every board, VGA on M1 M2 PB OP
+#   <board>_frank-ecat-<family>_<video>_A_BB.uf2
+#                                         the same UF2s one by one: the hub and
+#                                         frank-kickstart cannot look into ZIPs
 #   frank-ecat-sdcard_A_BB.zip            /ecat/software/<machine type>/ for the card
 #
 # Needs the host console build of eCat3 in build-host (see README).
@@ -62,6 +65,7 @@ for c in $CONFIGS; do
     mkdir "$STAGE/$name"
     for f in $FAMILIES; do
         cp "$dir/${board}_frank-ecat-$f.uf2" "$STAGE/$name/frank_ecat_${f}_${board}_${video}_${VERSION}.uf2"
+        cp "$dir/${board}_frank-ecat-$f.uf2" "release/${board}_frank-ecat-${f}_${video}_${VERSION}.uf2"
     done
     rm -f "release/$name.zip"
     (cd "$STAGE" && zip -rqX "$OLDPWD/release/$name.zip" "$name")
@@ -100,5 +104,5 @@ if [ "$PUBLISH" = 1 ]; then
     git tag -a "v$VERSION_DOT" -m "frank-ecat $VERSION_DOT"
     git push origin "v$VERSION_DOT"
     gh release create "v$VERSION_DOT" --title "frank-ecat $VERSION_DOT" --notes-file "$NOTES" \
-        release/frank_ecat_*_"${VERSION}".zip "$ZIP"
+        release/frank_ecat_*_"${VERSION}".zip release/*_frank-ecat-*_"${VERSION}".uf2 "$ZIP"
 fi
