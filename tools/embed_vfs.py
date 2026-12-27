@@ -136,6 +136,15 @@ def main():
                 if os.path.isfile(p) and not name.lower().endswith(SKIP_EXT):
                     add('/ecat/computers/%s/files/%s' % (d, name), p)
 
+    # The Disk II boot PROM of the Agat's 140 KB drive is Apple's: not in this
+    # repository. Blank ones, or the Agats would not start without it; the
+    # card's own goes first (platform/frank_fs.c).
+    for name in ('flop140.boot.bin', 'flop140.boot.v2.bin') if 'agat' in dirs else ():
+        p = os.path.join(out, name + '.blank')
+        with open(p, 'wb') as f:
+            f.write(b'\xff' * 256)
+        add('/ecat/computers/agat/files/%s.blank' % name, p)
+
     data = os.path.join(deploy, 'data')
     for name in sorted(os.listdir(data)):
         p = os.path.join(data, name)

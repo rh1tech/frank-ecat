@@ -24,6 +24,7 @@
 #include "frank_vfs.h"
 
 unsigned machine_running;
+bool machine_failed;
 
 /* ---- the names ----
  *

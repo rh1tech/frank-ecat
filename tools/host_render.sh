@@ -8,7 +8,8 @@
 set -e
 cd "$(dirname "$0")/.."
 OUT=${1:-build-host-ui}
-export SD=${SD:-ecat3/deploy/software}
+export SD=${SD:-build-host-sd}   # a folder with images of your own
+mkdir -p "$SD"
 mkdir -p "$OUT"
 cc -O1 -g -Wall -Wno-unused-function -Itools/host -Iui -Iui/fonts tools/host_render.c \
     ui/{gfx,palette,fonts,pixfont,theme,ui_core,fileinfo,browser_view,browser,settings_ui,ingame,models,wire,welcome}.c \

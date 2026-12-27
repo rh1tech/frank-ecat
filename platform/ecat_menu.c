@@ -26,6 +26,7 @@
 #include "frank/input.h"
 #include "frank/platform.h"
 #include "frank/video.h"
+#include "frank_vfs.h"
 #include "hardware/structs/qmi.h"
 #include "ingame.h"
 #include "settings_ui.h"
@@ -318,6 +319,8 @@ static const char *menu_once(bool files, const char *note)
     snprintf(sub, sizeof(sub), "No disk or tape in: F11 has the files");
     for (int p = BV_PLACES - 1; p >= 0; p--)
         if (machine_place[p] && machine_in[p]) snprintf(sub, sizeof(sub), "%s in %s", machine_in[p], machine_place[p]);
+    if (machine_failed)
+        snprintf(sub, sizeof(sub), ecat_file_missing[0] ? "Missing: %s (see README)" : "This machine does not start", ecat_file_missing);
     const ecat_settings_t before = g_settings;
     V = before;
     V_clk = settings_clocks();

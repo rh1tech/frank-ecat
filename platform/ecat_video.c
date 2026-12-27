@@ -43,6 +43,14 @@ static int pic_w = 4, pic_h = 1;    /* the machine's */
 #if !ECAT_VIDEO_PIO
 static int pic_xs = 1, pic_ys = 2;
 #endif
+/* The menus' own 640x480, scaled up from it their letters' strokes came out
+ * uneven. On VGA in the middle of the machines' 800x600: a monitor takes
+ * seconds to lock on to another mode, at every menu */
+#if FRANK_VIDEO_OUT_VGA
+#define MENU_MODE OUT_MODE
+#else
+#define MENU_MODE FRANK_MODE_640x480_60
+#endif
 static volatile bool blank = true, menus;
 static volatile uint32_t vsyncs;
 static uint8_t colours[256][3];
@@ -332,7 +340,7 @@ void ecat_video_init(bool menus_first)
     frank_video_set_row_callback(row_fn);
     if (!frank_video_set_mode(OUT_W, OUT_H)) printf("video: no SRAM for 640x480\n");
 #else
-    if (!menus_first) mode(OUT_MODE);
+    if (!menus_first || MENU_MODE == OUT_MODE) mode(OUT_MODE);
     if (!frank_video_set_line_callback(line)) printf("video: %s takes no lines\n", frank_video_backend());
 #endif
     ecat_video_set_size(4 * (ECAT_SURFACE_W / 4), ECAT_SURFACE_H);
@@ -513,7 +521,7 @@ void ecat_video_menus_show(void)
 {
     if (!menus) machine_out = *frank_video_cur_timing();
     menus = true;
-    mode(FRANK_MODE_640x480_60);
+    mode(MENU_MODE);
     window();
     ecat_video_wait_vsync();
     ecat_video_wait_vsync();

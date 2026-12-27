@@ -160,7 +160,6 @@ comport-uart : ins8250 {
 comport-pc : comport-server {
 	uart = comport-uart
 	files = "Образы 140 Кб в порядке DOS (*.dsk *.do *.pds);;Все файлы (*.*)"
-	disk_1 = files/comport-disk1.dsk
 	disk_2 = p8ru01.dsk
 	disk_3 = p8ru02.dsk
 	disk_title_1 = Диск D1 (с DOS для платы)

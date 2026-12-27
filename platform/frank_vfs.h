@@ -34,6 +34,8 @@ extern const char *const ecat_machines[];
 extern const unsigned ecat_machine_count;
 
 const ecat_vfs_entry_t *ecat_vfs_find(const char *path);
+/* a machine's file that was not found, neither here nor on the card ("": none) */
+extern char ecat_file_missing[64];
 
 /* the card is mounted (frank_sd_mount() == FR_OK) */
 void frank_fs_set_sd(bool mounted);

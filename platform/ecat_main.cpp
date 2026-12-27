@@ -712,6 +712,7 @@ int main()
     frank_heap_report();
     frank_boot_ok();
     settings_boot_ok();
+    machine_failed = !ok;
     if (!ok) menu_wanted = 1;
 
     uint64_t last = time_us_64(), last_status = last, busy_us = 0;

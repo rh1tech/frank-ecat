@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -41,6 +42,24 @@ static bool sd_mounted;
 
 void frank_fs_set_sd(bool mounted) {
     sd_mounted = mounted;
+}
+
+/* A machine's file that is neither in the flash nor on the card: the first one
+ * since the start (the ROMs that are not ours to give out, README) */
+char ecat_file_missing[64];
+
+/* a stand-in the flash has for such a file ("PATH.blank", tools/embed_vfs.py):
+ * the machine starts without it, the card's own goes first */
+static const ecat_vfs_entry_t *blank_find(const char *path) {
+    char p[272];
+    snprintf(p, sizeof(p), "%s.blank", path);
+    return ecat_vfs_find(p);
+}
+
+static void missing(const char *path) {
+    if (ecat_file_missing[0]) return;
+    snprintf(ecat_file_missing, sizeof(ecat_file_missing), "%s", strrchr(path, '/') + 1);
+    printf("missing: %s\n", path);
 }
 
 const ecat_vfs_entry_t *ecat_vfs_find(const char *path) {
@@ -113,6 +132,21 @@ int _open(const char *name, int flags, ...) {
             if (i < 0) { errno = EMFILE; return -1; }
             files[i].vfs = v;
             return i + FD_BASE;
+        }
+    }
+    if (acc == O_RDONLY && strncmp(path, "/ecat/computers/", 16) == 0) {
+        FILINFO fi;
+        if (!sd_mounted || f_stat(path, &fi) != FR_OK) {
+            const ecat_vfs_entry_t *v = blank_find(path);
+            if (v) {
+                int i = alloc_fd();
+                if (i < 0) { errno = EMFILE; return -1; }
+                files[i].vfs = v;
+                return i + FD_BASE;
+            }
+            missing(path);
+            errno = ENOENT;
+            return -1;
         }
     }
     if (!sd_mounted) { errno = ENOENT; return -1; }
@@ -237,10 +271,17 @@ int _stat(const char *name, struct stat *st) {
             fill_stat(st, 0, true);
             return 0;
         }
-    if (!sd_mounted) { errno = ENOENT; return -1; }
     FILINFO fi;
-    FRESULT fr = f_stat(path, &fi);
-    if (fr != FR_OK) { errno = fr_errno(fr); return -1; }
+    FRESULT fr = sd_mounted ? f_stat(path, &fi) : FR_NO_FILE;
+    if (fr != FR_OK && (v = blank_find(path)) != NULL) {
+        fill_stat(st, v->size, false);
+        return 0;
+    }
+    if (fr != FR_OK) {
+        if (strncmp(path, "/ecat/computers/", 16) == 0 && strstr(path, "/files/")) missing(path);
+        errno = fr_errno(fr);
+        return -1;
+    }
     fill_stat(st, (uint32_t)fi.fsize, (fi.fattrib & AM_DIR) != 0);
     return 0;
 }

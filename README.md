@@ -78,22 +78,36 @@ Each needs an RP2350 with 8 MB of PSRAM. The board's pins and drivers are
 ## Installing
 
 1. Take the release's ZIP for your board and output, for example
-   `frank_ecat_m2_hdmi_1_00.zip`, and from it the family you want. Hold
+   `frank_ecat_m2_hdmi_2_00.zip`, and from it the family you want. Hold
    BOOTSEL, plug the board in, and copy the UF2 to the RP2350 drive (or
    `picotool load -x FILE.uf2`).
-2. Unpack `frank-ecat-sdcard_1_00.zip` onto a FAT32 microSD card. It holds
-   disk and tape images, one folder per machine type:
+2. Unpack `frank-ecat-sdcard_2_00.zip` onto a FAT32 microSD card. It has
+   an empty folder per machine type, for your own disk and tape images:
 
    ```
-   /ecat/software/bk/andos330.img
-   /ecat/software/agat/GAMES.DSK
-   /ecat/software/radio-86rk/XONIX.RKR
+   /ecat/software/bk/
+   /ecat/software/agat/
+   /ecat/software/radio-86rk/
    ...
    ```
 
-   Your own images go into the same folders. The ROMs are in the firmware,
-   so the card holds software only. Without a card the machines still start,
-   with empty drives.
+   No software is included. Without a card the machines still start, with
+   empty drives; the Правец ones need their ROMs on it.
+
+   The machines' ROMs are in the firmware, but for these: they are Apple's and
+   the Oric's, whole or in large part, so you supply them. A Правец without its
+   ROM shows the name of the file it misses; an Агат starts without its own, and
+   only its 140 KB drive cannot boot.
+
+   | File | For | Size | CRC32 |
+   |---|---|---|---|
+   | `/ecat/computers/pravetz/files/fdc140-p5.bin` | the 140 KB drives of the 82, 8М, 8А and 8С | 256 bytes | `ce7144f6` |
+   | `/ecat/computers/pravetz/files/pravetz-82-rom.bin` | Правец-82 | 12 KB | `85da8337` |
+   | `/ecat/computers/pravetz/files/pravetz-8a-rom.bin` | Правец-8А, -8С | 16 KB | `8cbece0b` |
+   | `/ecat/computers/pravetz/files/pravetz-8d-rom.bin` | Правец-8Д | 16 KB | `58079502` |
+   | `/ecat/computers/pravetz/files/pravetz-8m-rom.bin` | Правец-8М | 12 KB | `caf613ef` |
+   | `/ecat/computers/agat/files/flop140.boot.bin` | Агат-7: the 140 KB drive | 256 bytes | `c6e4850c` |
+   | `/ecat/computers/agat/files/flop140.boot.v2.bin` | Агат-9: the 140 KB drive | 256 bytes | `964a0ce2` |
 3. Plug in a keyboard and a display, and power the board.
 
 To change family, flash another firmware; the card stays the same.
@@ -213,5 +227,6 @@ later (see `LICENSE`).
   the USB HID host), BSD (FatFs, the microSD driver, the Pico SDK) and public
   domain (dlmalloc).
 
-The machines' ROMs and the sample software belong to their owners and are
-included as eCat3 ships them.
+The machines' ROMs belong to their owners and are included as eCat3 ships
+them, except those that derive from Apple's and the Oric's (see *Installing*).
+Software for the machines is not included.

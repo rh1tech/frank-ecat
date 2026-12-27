@@ -71,19 +71,19 @@ done
 
 ZIP="$PWD/release/frank-ecat-sdcard_${VERSION}.zip"
 STAGE=$(mktemp -d)
-mkdir -p "$STAGE/ecat"
-cp -R ecat3/deploy/software "$STAGE/ecat/"
+# the folders only: the disks and tapes belong to their authors, and are the user's to bring
+for m in ecat3/deploy/computers/*/; do mkdir -p "$STAGE/ecat/software/$(basename "$m")"; done
 cat > "$STAGE/README.txt" <<EOF
 frank-ecat $VERSION_DOT, SD card
 ================================
 
 Copy the "ecat" folder to the root of a FAT32 microSD card:
 
-  /ecat/software/<machine type>/   disk and tape images, opened with F11
+  /ecat/software/<machine type>/   your disk and tape images, opened with F11
 
-The machines' ROMs and configurations are in the firmware (UF2); the card
-holds software only. Your own images go into the same folders. The firmware
-writes its own files there too: /ecat/frank.ini (the settings) and /ecat/<family>.last (the last model used).
+The machines' ROMs and configurations are in the firmware (UF2), except the
+Pravetz ones and the Agat's 140 KB drive's, which you supply (the README has the
+list: /ecat/computers/<machine type>/files/). No software is included. The firmware writes its own files there too: /ecat/frank.ini (the settings) and /ecat/<family>.last (the last model used).
 
 https://github.com/rh1tech/frank-ecat
 EOF

@@ -114,10 +114,10 @@
       "controls": "USB keyboard. F11: file browser, F12: settings; a key at power-on picks the model.",
       "cover": "covers/ecat-e85.png",
       "coverCredit": {
-        "source": "[Elektronika_MS_0585_(Elektronika_85)_s_191.html](https://retropc.org/Elektronika_MS_0585_(Elektronika_85)_s_191.html)",
-        "author": "retropc.org collection",
-        "licence": "copyright retropc.org, used for identification (no free photo of the MS 0585 exists on Commons/Wikipedia; ru-wiki El-85.jpg is only a PCB)",
-        "notes": "Elektronika MS 0585 system unit on white, 1280x575; retropc.org watermark painted out; cutout --remove-bg 30"
+        "source": "the firmware's own screen",
+        "author": "Mikhail Matveev",
+        "licence": "the picture in it: the system's owners, used for identification",
+        "notes": "screenshot mode"
       }
     },
     {
@@ -127,10 +127,10 @@
       "controls": "USB keyboard. F11: file browser, F12: settings; a key at power-on picks the model.",
       "cover": "covers/ecat-irisha.png",
       "coverCredit": {
-        "source": "[Файл:Irisha_computer_(Vishnyakov_1987_slide_15).jpg](https://ru.wikipedia.org/wiki/Файл:Irisha_computer_(Vishnyakov_1987_slide_15).jpg)",
-        "author": "authors/publishers of the 1987 slide set (Vishnyakov)",
-        "licence": "fair use (ru.wikipedia 'Добросовестное использование')",
-        "notes": "Only known real photo: 1987 slide, 473x300; cropped to the photo (title and slide number removed) and shown as a floating photo card (cutout mode, opaque)"
+        "source": "the firmware's own screen",
+        "author": "Mikhail Matveev",
+        "licence": "the picture in it: the system's owners, used for identification",
+        "notes": "screenshot mode"
       }
     },
     {

@@ -25,6 +25,7 @@ const char *machine_name_en(unsigned i);
  * the first scans the picture out */
 bool machine_needs_core1(unsigned i);
 extern unsigned machine_running;
+extern bool machine_failed;     /* it did not start: ecat_file_missing (frank_vfs.h) */
 
 /* ---- the running one: what the menus show, gathered before they take the
  * memory (machine_gather), then valid until the next time ---- */

@@ -80,3 +80,15 @@ Not converted yet: the БК, УК-НЦ, Э-85 and Поиск-1 displays. With `E
 |---|---|
 | `src/CMakeLists.txt` | Option `ECAT_EMBEDDED_CHECK` (default OFF): `eCat3-headless` with `ECAT_EMBEDDED`. |
 | `src/headless/renderer_null.h`, `.cpp` | With `ECAT_EMBEDDED`: an 8-bit surface, `MapRGB()` through `IndexedPalette`, screenshots expanded back to RGBA so the upstream references apply. |
+
+## Files left out
+
+Upstream ships these; frank-ecat does not, because they are Apple's or Tangerine's (Oric) code, whole or
+in large part. README, *Installing*, says where your own copies go on the card.
+
+- `deploy/computers/pravetz/files/`: `pravetz-82-rom.bin`, `pravetz-8a-rom.bin`, `pravetz-8m-rom.bin`,
+  `pravetz-8d-rom.bin`, `fdc140-p5.bin`, `comport-disk1.dsk` (its `disk_1` line in `Pravetz-8C.cfg` and
+  `Pravetz-8A-full.ext` too)
+- `deploy/computers/agat/files/`: `flop140.boot.bin`, `flop140.boot.v2.bin`
+- `tests/files/`: `pravetz-dos33.dsk`, `pravetz-8d-rdos231.dsk`, `state-pravetz-8*.ecats.zip`. The tests
+  of the Правец machines need them.
